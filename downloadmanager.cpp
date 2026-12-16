@@ -35,6 +35,7 @@
 #include <QFileDialog>
 #else
 #include <QCoreApplication>
+#include <QtCore/qcoreapplication_platform.h>
 #include <QJniEnvironment>
 #include <QJniObject>
 #endif

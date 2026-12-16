@@ -1,4 +1,4 @@
-﻿package org.somesic;
+package org.somesic;
 
 import android.app.Activity;
 import android.content.Intent;

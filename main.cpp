@@ -1,4 +1,4 @@
-﻿#include <QNetworkProxyFactory>
+#include <QNetworkProxyFactory>
 #include <QNetworkProxyQuery>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>

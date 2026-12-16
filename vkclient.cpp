@@ -248,12 +248,15 @@ static void collectBrowserTokens(const QString &databasePath,
     QSqlDatabase::removeDatabase(connection);
 }
 
+#ifdef Q_OS_ANDROID
+namespace {
+VkClient *s_vkClientInstance = nullptr;
+}
+#endif
+
 VkClient::VkClient(QObject *parent)
     : QObject(parent)
 {
-#ifdef Q_OS_ANDROID
-    s_vkClientInstance = this;
-#endif
 #ifdef Q_OS_ANDROID
     s_vkClientInstance = this;
 #endif
@@ -323,9 +326,6 @@ VkClient::~VkClient()
 #include <QPointer>
 #include <jni.h>
 
-namespace {
-VkClient *s_vkClientInstance = nullptr;
-}
 
 extern "C" JNIEXPORT void JNICALL
 Java_org_somesic_SomeSicActivity_nativeOnVkTokenReceived(JNIEnv *, jclass, jstring token)

@@ -1,4 +1,4 @@
-﻿#include "spotifyclient.h"
+#include "spotifyclient.h"
 
 #include <QDateTime>
 #include <QJsonArray>

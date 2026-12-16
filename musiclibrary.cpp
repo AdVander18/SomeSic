@@ -37,6 +37,7 @@
 #else
 #include <QCoreApplication>
 #include <QJniEnvironment>
+#include <QtCore/qcoreapplication_platform.h>
 #include <QJniObject>
 
 #include <unistd.h>
