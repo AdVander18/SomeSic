@@ -31,6 +31,7 @@
             android:label="SomeSic"
             android:launchMode="singleTop"
             android:screenOrientation="unspecified"
+            android:theme="@style/Theme.SomeSic.Launch"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

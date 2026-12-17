@@ -1,0 +1,8 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="splash_bg">#F4F5F7</color>
+    <color name="splash_card">#FFFFFF</color>
+    <color name="splash_border">#D7DBE1</color>
+    <color name="splash_track">#D9DDE3</color>
+    <color name="splash_accent">#255BD1</color>
+</resources>

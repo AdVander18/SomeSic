@@ -1,0 +1,30 @@
+﻿<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="132dp"
+    android:height="132dp"
+    android:viewportWidth="132"
+    android:viewportHeight="132">
+    <!-- Track ring (matches in-app startupOverlay: r=58, stroke=6). -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="@color/splash_track"
+        android:strokeWidth="6"
+        android:strokeLineCap="round"
+        android:pathData="M66,8 A58,58 0 1,1 65.99,8" />
+    <!-- Initial progress arc (~12%, matches startupProgress start; real progress continues in in-app overlay). -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="@color/splash_accent"
+        android:strokeWidth="6"
+        android:strokeLineCap="round"
+        android:pathData="M66,8 A58,58 0 0,1 105.7,23.7" />
+    <!-- Center disc (matches in-app: 84x84, r=42). -->
+    <path
+        android:fillColor="@color/splash_card"
+        android:strokeColor="@color/splash_border"
+        android:strokeWidth="1"
+        android:pathData="M66,24 A42,42 0 1,1 65.99,24" />
+    <!-- Note symbol. -->
+    <path
+        android:fillColor="@color/splash_accent"
+        android:pathData="M74,45 L74,76.5 C71.8,75.0 69.0,74.2 66.2,74.9 C62.0,75.9 59.3,79.6 60.2,83.2 C61.1,86.8 65.2,88.8 69.4,87.8 C72.8,87.0 75.2,84.4 75.5,81.4 L75.5,55 L86,52.5 L86,45 Z" />
+</vector>
