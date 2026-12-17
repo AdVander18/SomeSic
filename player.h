@@ -153,6 +153,7 @@ private:
     void endListeningSession();
     void stopListeningClock();
     void maybeQualifySession();
+    void syncAndroidPlaybackService();
 
     QAudioOutput m_audioOutput;
     QMediaPlayer m_player;
@@ -221,4 +222,7 @@ private:
     bool m_sessionActive = false;
     // Count a play only after Last.fm rule: half the duration or 4 minutes, whichever comes first.
     bool m_sessionCounted = false;
+    // Android: only auto-resume after backgrounding when playback was active
+    // before the app lost focus (avoids undoing an explicit user pause/stop).
+    bool m_resumePlaybackOnBackground = false;
 };

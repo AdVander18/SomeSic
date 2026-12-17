@@ -88,6 +88,7 @@ if(ANDROID)
         android/src/org/somesic/SafScanner.java
         android/src/org/somesic/SafWriter.java
         android/src/org/somesic/SomeSicActivity.java
+        android/src/org/somesic/PlaybackService.java
         android/src/org/somesic/VkLoginActivity.java
     )
     set_property(TARGET appSomeSic APPEND PROPERTY QT_ANDROID_PACKAGE_SOURCE_DIR

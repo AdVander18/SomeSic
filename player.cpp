@@ -10,6 +10,9 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QJsonDocument>
+#ifdef Q_OS_ANDROID
+#include <QJniObject>
+#endif
 #include <QJsonObject>
 #include <QMediaDevices>
 #include <QNetworkReply>
@@ -280,6 +283,7 @@ Player::Player(QObject *parent)
                         flushListeningTime();
                 }
                 emit playbackStateChanged();
+                syncAndroidPlaybackService();
             });
     connect(&m_player, &QMediaPlayer::positionChanged, this,
             [this](qint64) { emit positionChanged(); });
@@ -436,11 +440,41 @@ Player::Player(QObject *parent)
     if (auto *app = qobject_cast<QGuiApplication *>(QCoreApplication::instance())) {
         connect(app, &QGuiApplication::applicationStateChanged, this,
                 [this](Qt::ApplicationState state) {
-                    if (state == Qt::ApplicationActive)
+                    if (state == Qt::ApplicationActive) {
+#ifdef Q_OS_ANDROID
+                        // Некоторые Android-оболочки ставят воспроизведение на
+                        // паузу при уходе приложения в фон. Возобновляем только
+                        // тот трек, который реально играл до сворачивания, чтобы
+                        // не отменять явную паузу/остановку пользователя.
+                        if (m_resumePlaybackOnBackground
+                            && m_player.playbackState() == QMediaPlayer::PausedState
+                            && !m_source.isEmpty() && !m_loadingTrack) {
+                            m_player.play();
+                        }
+                        m_resumePlaybackOnBackground = false;
+#endif
                         return;
+                    }
                     flushListeningTime();
                     if (m_listeningStats)
                         m_listeningStats->saveNow();
+#ifdef Q_OS_ANDROID
+                    // Запоминаем подлинно играющее состояние: в фоне служба
+                    // воспроизведения продолжает играть, а паузу пользователя
+                    // трогать не нужно.
+                    m_resumePlaybackOnBackground =
+                            m_player.playbackState() == QMediaPlayer::PlayingState
+                            && !m_source.isEmpty() && !m_loadingTrack;
+                    if (m_resumePlaybackOnBackground) {
+                        QTimer::singleShot(300, this, [this]() {
+                            if (m_resumePlaybackOnBackground
+                                && m_player.playbackState() == QMediaPlayer::PausedState
+                                && !m_source.isEmpty() && !m_loadingTrack) {
+                                m_player.play();
+                            }
+                        });
+                    }
+#endif
                 });
     }
 
@@ -771,6 +805,7 @@ void Player::stop()
     cancelDownload();
     endListeningSession();
     emit playbackStateChanged();
+    syncAndroidPlaybackService();
 }
 
 void Player::playPrevious()
@@ -1426,6 +1461,21 @@ void Player::flushListeningTime()
                                            m_sessionRefreshSource);
         m_sessionMilliseconds = 0;
     }
+}
+
+void Player::syncAndroidPlaybackService()
+{
+#ifdef Q_OS_ANDROID
+    // Служба нужна, только когда есть трек: пауза оставляет её включённой,
+    // чтобы воспроизведение можно было продолжить из уведомления.
+    const bool active = !m_source.isEmpty()
+            && (m_player.playbackState() == QMediaPlayer::PlayingState
+                || m_player.playbackState() == QMediaPlayer::PausedState);
+    QJniObject::callStaticMethod<void>(
+            "org/somesic/SomeSicActivity", "setPlaybackActive", "(Z)V", active);
+#else
+    Q_UNUSED(this);
+#endif
 }
 
 void Player::startListeningSession(const QString &source, const QString &title,

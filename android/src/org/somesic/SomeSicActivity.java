@@ -2,6 +2,7 @@ package org.somesic;
 
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 
 import org.qtproject.qt.android.bindings.QtActivity;
@@ -13,6 +14,7 @@ public class SomeSicActivity extends QtActivity
     private static final int REQUEST_VK_LOGIN = 1003;
 
     private static SomeSicActivity instance;
+    private static boolean playbackServiceActive;
 
     static native void nativeOnFolderPicked(String uri);
 
@@ -33,6 +35,23 @@ public class SomeSicActivity extends QtActivity
         super.onDestroy();
         if (instance == this)
             instance = null;
+    }
+
+    public static void setPlaybackActive(boolean active)
+    {
+        final SomeSicActivity activity = instance;
+        if (activity == null || active == playbackServiceActive)
+            return;
+        final Intent intent = new Intent(activity, PlaybackService.class);
+        if (active) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                activity.startForegroundService(intent);
+            else
+                activity.startService(intent);
+        } else {
+            activity.stopService(intent);
+        }
+        playbackServiceActive = active;
     }
 
     public static void pickFolder()
