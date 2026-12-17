@@ -50,20 +50,30 @@ ApplicationWindow {
 
     // Состояние выдвижной панели поиска.
     // Startup loading overlay (real readiness milestones, no artificial delay).
-    property real startupProgress: 0.08
+    property real startupProgress: 0.12
     property bool startupDone: false
+
+    function isStartupReady() {
+        // Ready when library finished its initial work (or reported status),
+        // or when we already have songs to show.
+        if (library.songs && library.songs.totalCount > 0)
+            return true
+        return !library.scanning && library.statusText.length > 0
+    }
 
     function updateStartupProgress() {
         if (startupDone)
             return
         let target = 0.2
-        if (library.songs && library.songs.totalCount > 0)
-            target = Math.max(target, 0.75)
         if (library.scanning)
             target = Math.max(target, 0.6)
+        if (library.songs && library.songs.totalCount > 0)
+            target = Math.max(target, 0.85)
         if (!library.scanning && library.statusText.length > 0)
             target = Math.max(target, 0.9)
         startupProgress = Math.max(startupProgress, target)
+        if (isStartupReady())
+            finishStartup()
     }
 
     function finishStartup() {
@@ -77,10 +87,15 @@ ApplicationWindow {
         id: startupKickTimer
         interval: 80
         repeat: false
-        onTriggered: {
-            window.updateStartupProgress()
-            window.finishStartup()
-        }
+        onTriggered: window.updateStartupProgress()
+    }
+
+    // Fallback so the overlay never gets stuck if no readiness signal arrives.
+    Timer {
+        id: startupFallbackTimer
+        interval: 2500
+        repeat: false
+        onTriggered: window.finishStartup()
     }
 
     Timer {
@@ -92,11 +107,7 @@ ApplicationWindow {
 
     Connections {
         target: library
-        function onScanningChanged() {
-            window.updateStartupProgress()
-            if (!library.scanning)
-                window.finishStartup()
-        }
+        function onScanningChanged() { window.updateStartupProgress() }
         function onSongsChanged() { window.updateStartupProgress() }
         function onStatusTextChanged() { window.updateStartupProgress() }
     }
@@ -104,6 +115,7 @@ ApplicationWindow {
     Component.onCompleted: {
         startupProgress = 0.35
         startupKickTimer.restart()
+        startupFallbackTimer.restart()
     }
 
     property bool searchOpen: false
