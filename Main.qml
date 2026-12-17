@@ -8,7 +8,7 @@ ApplicationWindow {
     height: 480
     minimumWidth: 320
     minimumHeight: 240
-    visible: true
+    visible: false
     title: qsTr("SomeSic")
 
     // Состояние выдвижной панели поиска.
@@ -49,6 +49,63 @@ ApplicationWindow {
     palette.toolTipText: themeText
 
     // Состояние выдвижной панели поиска.
+    // Startup loading overlay (real readiness milestones, no artificial delay).
+    property real startupProgress: 0.08
+    property bool startupDone: false
+
+    function updateStartupProgress() {
+        if (startupDone)
+            return
+        let target = 0.2
+        if (library.songs && library.songs.totalCount > 0)
+            target = Math.max(target, 0.75)
+        if (library.scanning)
+            target = Math.max(target, 0.6)
+        if (!library.scanning && library.statusText.length > 0)
+            target = Math.max(target, 0.9)
+        startupProgress = Math.max(startupProgress, target)
+    }
+
+    function finishStartup() {
+        if (startupDone)
+            return
+        startupProgress = 1.0
+        startupHideTimer.restart()
+    }
+
+    Timer {
+        id: startupKickTimer
+        interval: 80
+        repeat: false
+        onTriggered: {
+            window.updateStartupProgress()
+            window.finishStartup()
+        }
+    }
+
+    Timer {
+        id: startupHideTimer
+        interval: 220
+        repeat: false
+        onTriggered: window.startupDone = true
+    }
+
+    Connections {
+        target: library
+        function onScanningChanged() {
+            window.updateStartupProgress()
+            if (!library.scanning)
+                window.finishStartup()
+        }
+        function onSongsChanged() { window.updateStartupProgress() }
+        function onStatusTextChanged() { window.updateStartupProgress() }
+    }
+
+    Component.onCompleted: {
+        startupProgress = 0.35
+        startupKickTimer.restart()
+    }
+
     property bool searchOpen: false
 
     // Состояние выдвижной панели поиска.
@@ -1218,15 +1275,6 @@ function setSearchOpen(open) {
                                     font.pixelSize: 12
                                 }
                             }
-                        }
-
-                        // Состояние выдвижной панели поиска.
-                        Label {
-                            Layout.fillWidth: true
-                            Layout.topMargin: 6
-                            text: qsTr("SoundCloud client_id (если загрузка не работает)")
-                            font.bold: true
-                            font.pixelSize: 16
                         }
 
                         Rectangle {
@@ -2751,4 +2799,70 @@ function setSearchOpen(open) {
                 }
             }
         }
-    }
+
+        // Startup loading overlay: circular progress, no text.
+        Rectangle {
+            id: startupOverlay
+            anchors.fill: parent
+            visible: opacity > 0.01
+            opacity: window.startupDone ? 0 : 1
+            color: window.themeBackground
+            z: 999
+            enabled: !window.startupDone
+
+            Behavior on opacity { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+            MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; hoverEnabled: true }
+
+            Item {
+                id: startupRing
+                anchors.centerIn: parent
+                width: 132
+                height: 132
+                property real progress: Math.min(1, Math.max(0, window.startupProgress))
+
+                Canvas {
+                    id: startupCanvas
+                    anchors.fill: parent
+                    antialiasing: true
+                    onPaint: {
+                        var ctx = getContext("2d")
+                        ctx.reset()
+                        var cx = width / 2
+                        var cy = height / 2
+                        var r = Math.min(width, height) / 2 - 8
+                        var start = -Math.PI / 2
+                        var end = start + (Math.PI * 2 * startupRing.progress)
+                        ctx.beginPath()
+                        ctx.arc(cx, cy, r, 0, Math.PI * 2, false)
+                        ctx.lineWidth = 6
+                        ctx.strokeStyle = window.darkTheme ? "#2d333d" : "#d9dde3"
+                        ctx.lineCap = "round"
+                        ctx.stroke()
+                        if (startupRing.progress > 0.001) {
+                            ctx.beginPath()
+                            ctx.arc(cx, cy, r, start, end, false)
+                            ctx.lineWidth = 6
+                            ctx.strokeStyle = window.themeAccent
+                            ctx.lineCap = "round"
+                            ctx.stroke()
+                        }
+                    }
+                    Connections {
+                        target: window
+                        function onStartupProgressChanged() { startupCanvas.requestPaint() }
+                        function onDarkThemeChanged() { startupCanvas.requestPaint() }
+                    }
+                    Component.onCompleted: requestPaint()
+                }
+
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: 84; height: 84; radius: 42
+                    color: window.themeCard
+                    border.color: window.themeBorder
+                    border.width: 1
+                    Label { anchors.centerIn: parent; text: "\u266A"; font.pixelSize: 34; color: window.themeAccent }
+                }
+            }
+        }
+}

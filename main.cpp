@@ -2,6 +2,18 @@
 #include <QNetworkProxyQuery>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQuickWindow>
+#include <QTimer>
+#include <QColor>
+#include <QStyleHints>
+#include <QGuiApplication>
+#include <QPainter>
+#include <QPixmap>
+#include <QElapsedTimer>
+#include <QtMath>
+#ifndef Q_OS_ANDROID
+#include <QSplashScreen>
+#endif
 
 #ifdef Q_OS_ANDROID
 #include <QGuiApplication>
@@ -32,6 +44,10 @@ static void shareSystemProxyWithFfmpeg()
         || qEnvironmentVariableIsSet("HTTP_PROXY")) {
         return;
     }
+
+    // Avoid slow WPAD/PAC auto-detect when system proxy is not configured.
+    if (!QNetworkProxyFactory::usesSystemConfiguration())
+        return;
 
     const QList<QNetworkProxy> proxies = QNetworkProxyFactory::systemProxyForQuery(
             QNetworkProxyQuery(QUrl(QStringLiteral("https://psv4.vkuseraudio.ru"))));
@@ -73,9 +89,71 @@ int main(int argc, char *argv[])
     QCoreApplication::setApplicationName(QStringLiteral("SomeSic"));
     QCoreApplication::setOrganizationName(QStringLiteral("SomeSic"));
 
+#ifndef Q_OS_ANDROID
+    // Show loading immediately (before heavy backend init / QML module load) so startup
+    // doesn't appear as a blank/hanging window. Same visual style as the in-app overlay.
+    const bool darkSplash =
+        QGuiApplication::styleHints()->colorScheme() != Qt::ColorScheme::Light;
+    const QColor splashBg = darkSplash ? QColor(QStringLiteral("#14161a")) : QColor(QStringLiteral("#f4f5f7"));
+    const QColor splashTrack = darkSplash ? QColor(QStringLiteral("#2d333d")) : QColor(QStringLiteral("#d9dde3"));
+    const QColor splashAccent = darkSplash ? QColor(QStringLiteral("#6ea8fe")) : QColor(QStringLiteral("#255bd1"));
+    const QColor splashCard = darkSplash ? QColor(QStringLiteral("#20242a")) : QColor(QStringLiteral("#ffffff"));
+    const QColor splashBorder = darkSplash ? QColor(QStringLiteral("#3a404a")) : QColor(QStringLiteral("#d7dbe1"));
+
+    auto makeSplashPixmap = [&](qreal progress) {
+        QPixmap pm(420, 420);
+        pm.fill(splashBg);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        const QRectF ringRect(144, 144, 132, 132);
+        QPen trackPen(splashTrack, 6, Qt::SolidLine, Qt::RoundCap);
+        p.setPen(trackPen);
+        p.drawArc(ringRect.adjusted(4, 4, -4, -4), 0, 360 * 16);
+        QPen arcPen(splashAccent, 6, Qt::SolidLine, Qt::RoundCap);
+        p.setPen(arcPen);
+        const int span = int(-360 * 16 * qBound<qreal>(0.05, progress, 1.0));
+        p.drawArc(ringRect.adjusted(4, 4, -4, -4), 90 * 16, span);
+        const QRectF inner(168, 168, 84, 84);
+        p.setPen(QPen(splashBorder, 1));
+        p.setBrush(splashCard);
+        p.drawEllipse(inner);
+        p.setPen(splashAccent);
+        QFont f = p.font();
+        f.setPixelSize(34);
+        p.setFont(f);
+        p.drawText(inner, Qt::AlignCenter, QString(QChar(0x266A)));
+        return pm;
+    };
+
+    QSplashScreen splash(makeSplashPixmap(0.12));
+    splash.setWindowFlag(Qt::WindowStaysOnTopHint, false);
+    splash.show();
+    splash.repaint();
+    app.processEvents();
+
+    QElapsedTimer splashAnim;
+    splashAnim.start();
+    auto pumpSplash = [&]() {
+        const qreal t = qBound<qreal>(0.0, splashAnim.elapsed() / 2200.0, 1.0);
+        const qreal progress = 0.12 + (0.80 * (1.0 - qPow(1.0 - t, 3.0))); // ease-out, no fake 100%
+        splash.setPixmap(makeSplashPixmap(progress));
+        splash.repaint();
+        app.processEvents();
+    };
+    pumpSplash();
+#endif
+
+#ifndef Q_OS_ANDROID
     shareSystemProxyWithFfmpeg();
+    pumpSplash();
+#else
+    shareSystemProxyWithFfmpeg();
+#endif
 
     ListeningStats listeningStats;
+#ifndef Q_OS_ANDROID
+    pumpSplash();
+#endif
     MusicLibrary library;
     Player player;
     player.setListeningStats(&listeningStats);
@@ -167,6 +245,9 @@ int main(int argc, char *argv[])
     player.setPlaylist(library.songList());
 
     QQmlApplicationEngine engine;
+#ifndef Q_OS_ANDROID
+    pumpSplash();
+#endif
     engine.rootContext()->setContextProperty(QStringLiteral("library"), &library);
     engine.rootContext()->setContextProperty(QStringLiteral("player"), &player);
     engine.rootContext()->setContextProperty(QStringLiteral("listeningStats"),
@@ -182,10 +263,25 @@ int main(int argc, char *argv[])
         &app,
         []() { QCoreApplication::exit(-1); },
         Qt::QueuedConnection);
+#ifndef Q_OS_ANDROID
+    pumpSplash();
+#endif
     engine.loadFromModule("SomeSic", "Main");
 
     if (engine.rootObjects().isEmpty())
         return -1;
+
+    // Show main window (it starts hidden so splash is visible first), then hide splash.
+    const auto roots = engine.rootObjects();
+    if (!roots.isEmpty()) {
+        if (auto *win = qobject_cast<QQuickWindow *>(roots.first())) {
+            win->show();
+            win->requestActivate();
+        }
+    }
+#ifndef Q_OS_ANDROID
+    splash.close();
+#endif
 
     return app.exec();
 }

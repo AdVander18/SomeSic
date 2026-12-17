@@ -215,7 +215,10 @@ DownloadManager::DownloadManager(QObject *parent)
             &DownloadManager::onIndexScanFinished);
 
     loadDownloadedHistory();
-    refreshDownloadIndex();
+    // Индексация папки загрузок (SAF/диск) может быть тяжёлой на Android.
+    // Откладываем, чтобы не замедлять показ окна; состояние обновится сразу
+    // после завершения фонового сканирования.
+    QTimer::singleShot(1500, this, [this]() { refreshDownloadIndex(); });
 }
 
 DownloadManager::~DownloadManager()
