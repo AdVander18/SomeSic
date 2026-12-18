@@ -1,4 +1,4 @@
-﻿#include "soundcloudclient.h"
+#include "soundcloudclient.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -13,8 +13,8 @@
 
 #include <algorithm>
 
-// РџСѓР±Р»РёС‡РЅС‹Р№ client_id РєР°Рє Р·Р°РїР°СЃРЅРѕР№ РІР°СЂРёР°РЅС‚.
-// Р•СЃР»Рё SoundCloud РµРіРѕ РѕС‚РєР»РѕРЅРёС‚, Р·Р°РіСЂСѓР·РєР° РІРµСЂРЅС‘С‚ РїРѕРЅСЏС‚РЅСѓСЋ РѕС€РёР±РєСѓ.
+// Публичный client_id как запасной вариант.
+// Если SoundCloud его отклонит, загрузка вернёт понятную ошибку.
 static const QString kSoundCloudClientId = QStringLiteral("UVaQ1shLsXatQAVOd94oAtUavs4sH2H6");
 // Previous built-in id that SoundCloud now rejects with HTTP 403.
 static const QString kLegacySoundCloudClientId = QStringLiteral("a25e51780f7f86af0afa91f241d091f8");
@@ -41,13 +41,13 @@ static bool isApiLocatorUrl(const QString &url)
            || url.contains(QStringLiteral("api.soundcloud.com/"));
 }
 
-// Р›РѕРєР°С‚РѕСЂ transcoding (/media/...) РІРѕР·РІСЂР°С‰Р°РµС‚ JSON СЃ {url:...}, РµРіРѕ РЅРµР»СЊР·СЏ РѕС‚РґР°РІР°С‚СЊ РїР»РµРµСЂСѓ.
+// Локатор transcoding (/media/...) возвращает JSON с {url:...}, его нельзя отдавать плееру.
 static bool isTranscodingLocatorUrl(const QString &url)
 {
     return isApiLocatorUrl(url) && url.contains(QStringLiteral("/media/soundcloud:tracks:"));
 }
 
-// /tracks/{id}/stream РѕР±С‹С‡РЅРѕ СЂРµРґРёСЂРµРєС‚РёС‚ РЅР° РјРµРґРёР°; РїР»РµРµСЂ РјРѕР¶РµС‚ РїСЂРѕР№С‚Рё СЂРµРґРёСЂРµРєС‚ СЃР°Рј.
+// /tracks/{id}/stream обычно редиректит на медиа; плеер может пройти редирект сам.
 static bool isTrackStreamLocatorUrl(const QString &url)
 {
     return isApiLocatorUrl(url) && url.contains(QStringLiteral("/tracks/")) && url.contains(QStringLiteral("/stream"));
@@ -84,6 +84,183 @@ void SoundCloudClient::setClientId(const QString &clientId)
     emit clientIdChanged();
 }
 
+// Размер одной страницы выдачи SoundCloud. API принимает до 200, но 100
+// даёт разумный баланс между скоростью ответа и объёмом трафика на Android.
+static const int kSearchPageSize = 100;
+
+// SoundCloud (api-v2, анонимный client_id) отдаёт не больше 300 результатов
+// на один поисковый запрос: страницы со смещением >= 300 приходят с пустой
+// коллекцией, хотя total_results и next_href продолжают указывать дальше.
+// Это ограничение сервиса, поэтому догрузку нужно вовремя завершать, иначе
+// приложение бесконечно запрашивает пустые страницы.
+static const int kSearchMaxResults = 300;
+
+int SoundCloudClient::searchResultLimit()
+{
+    return kSearchMaxResults;
+}
+
+void SoundCloudClient::search(const QString &query)
+{
+    const QString trimmed = query.trimmed();
+    if (trimmed.isEmpty()) {
+        clearSearch();
+        return;
+    }
+
+    // Новый запрос отменяет предыдущий: ответы старой генерации игнорируются.
+    ++m_searchGeneration;
+    const quint64 generation = m_searchGeneration;
+
+    setSearchError({});
+    m_searchSources.clear();
+    m_searchSongs.clear();
+    m_searchResults.clear();
+    m_searchNextUrl.clear();
+    setHasMoreResults(false);
+    setLoadingMore(false);
+    setTotalResults(0);
+    setSearchLimitReached(false);
+    setSearching(true);
+
+    QUrl url(QStringLiteral("https://api-v2.soundcloud.com/search/tracks"));
+    QUrlQuery params;
+    params.addQueryItem(QStringLiteral("q"), trimmed);
+    params.addQueryItem(QStringLiteral("client_id"), m_clientId.trimmed());
+    params.addQueryItem(QStringLiteral("limit"), QString::number(kSearchPageSize));
+    params.addQueryItem(QStringLiteral("linked_partitioning"), QStringLiteral("1"));
+    url.setQuery(params);
+
+    fetchSearchPage(url, generation, /*firstPage=*/true);
+}
+
+void SoundCloudClient::loadMoreSearchResults()
+{
+    if (m_searchNextUrl.isEmpty() || m_searching || m_searchLoadingMore)
+        return;
+
+    setLoadingMore(true);
+    fetchSearchPage(QUrl(m_searchNextUrl), m_searchGeneration, /*firstPage=*/false);
+}
+
+void SoundCloudClient::fetchSearchPage(const QUrl &url, quint64 generation, bool firstPage)
+{
+    setSearchError({});
+
+    QNetworkRequest request(url);
+    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("SomeSic/0.1"));
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                         QNetworkRequest::NoLessSafeRedirectPolicy);
+    request.setTransferTimeout(15000);
+
+    QNetworkReply *reply = m_network.get(request);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, generation, firstPage]() {
+        reply->deleteLater();
+        if (generation != m_searchGeneration)
+            return;
+
+        if (firstPage)
+            setSearching(false);
+        else
+            setLoadingMore(false);
+
+        if (reply->error() != QNetworkReply::NoError) {
+            const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            const QString body = QString::fromUtf8(reply->readAll()).toLower();
+            const bool clientIdProblem = status == 401 || status == 403
+                                         || body.contains(QStringLiteral("client_id"))
+                                         || body.contains(QStringLiteral("oauth"));
+            if (clientIdProblem) {
+                setSearchError(tr("SoundCloud отклонил поиск (HTTP %1). "
+                                  "Проверьте client_id в настройках.")
+                                   .arg(status));
+            } else {
+                setSearchError(tr("Не удалось выполнить поиск в SoundCloud: %1")
+                                   .arg(reply->errorString()));
+            }
+            return;
+        }
+
+        QJsonParseError parseError;
+        const QJsonDocument doc = QJsonDocument::fromJson(reply->readAll(), &parseError);
+        if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
+            setSearchError(tr("Неверный ответ поиска от SoundCloud"));
+            return;
+        }
+
+        const QJsonObject root = doc.object();
+        const QJsonArray collection = root.value(QStringLiteral("collection")).toArray();
+
+        QVector<Song> newSongs;
+        newSongs.reserve(collection.size());
+        for (const QJsonValue &value : collection) {
+            const Song song = songFromSearchTrack(value.toObject());
+            // Пропускаем недоступные треки и дубли между страницами выдачи.
+            if (song.source.isEmpty() || m_searchSources.contains(song.source))
+                continue;
+            m_searchSources.insert(song.source);
+            newSongs.append(song);
+        }
+
+        if (firstPage) {
+            m_searchSongs = newSongs;
+            m_searchResults.setSongs(newSongs);
+        } else if (!newSongs.isEmpty()) {
+            m_searchSongs += newSongs;
+            m_searchResults.appendSongs(newSongs);
+        }
+
+        const QString next = root.value(QStringLiteral("next_href")).toString().trimmed();
+        const QString nextUrl = next.isEmpty() ? QString() : withClientId(next);
+
+        // Пустая страница после предела в 300 результатов: SoundCloud
+        // присылает next_href, но коллекция уже пуста. Повторяющийся
+        // next_href тоже означает, что дальше двигаться некуда.
+        // Если же коллекция непустая, но все треки уже были (дубли или
+        // недоступные), просто продолжаем со следующей страницы.
+        const bool collectionEmpty = collection.isEmpty();
+        if (nextUrl.isEmpty() || nextUrl == m_searchNextUrl || collectionEmpty) {
+            m_searchNextUrl.clear();
+            setHasMoreResults(false);
+            if (!firstPage && !next.isEmpty() && collectionEmpty)
+                setSearchLimitReached(true);
+        } else {
+            m_searchNextUrl = nextUrl;
+            setHasMoreResults(true);
+        }
+
+        const QJsonValue total = root.value(QStringLiteral("total_results"));
+        if (total.isDouble())
+            setTotalResults(static_cast<int>(total.toDouble()));
+    });
+}
+
+void SoundCloudClient::clearSearch()
+{
+    ++m_searchGeneration;
+    setSearching(false);
+    setLoadingMore(false);
+    setHasMoreResults(false);
+    setTotalResults(0);
+    setSearchLimitReached(false);
+    setSearchError({});
+    m_searchNextUrl.clear();
+    m_searchSources.clear();
+    m_searchSongs.clear();
+    m_searchResults.clear();
+}
+
+void SoundCloudClient::playSearchResult(int index)
+{
+    if (index < 0 || index >= m_searchSongs.size())
+        return;
+
+    // Результаты поиска становятся очередью воспроизведения, пока
+    // пользователь не вернётся к локальной библиотеке.
+    setActive(true);
+    emit searchPlaybackRequested(m_searchSongs, index);
+}
+
 void SoundCloudClient::resetState()
 {
     m_playlistTitle.clear();
@@ -104,18 +281,18 @@ void SoundCloudClient::loadPlaylist(const QString &url)
     if (trimmed.isEmpty())
         return;
 
-    // Р•СЃР»Рё РїРѕР»СЊР·РѕРІР°С‚РµР»СЊ РІСЃС‚Р°РІРёР» JSON/С‚РµРєСЃС‚ СЃ client_id, РїРѕРїСЂРѕР±СѓРµРј РёР·РІР»РµС‡СЊ РµРіРѕ.
+    // Если пользователь вставил JSON/текст с client_id, попробуем извлечь его.
     if (!trimmed.startsWith(QStringLiteral("http://"))
         && !trimmed.startsWith(QStringLiteral("https://"))) {
         const QRegularExpression re(QStringLiteral("client_id[\"'=:\\s]+([A-Za-z0-9_-]+)"));
         const QRegularExpressionMatch m = re.match(trimmed);
         if (m.hasMatch()) {
             setClientId(m.captured(1));
-            emit errorOccurred(tr("client_id СЃРѕС…СЂР°РЅС‘РЅ. РўРµРїРµСЂСЊ РІСЃС‚Р°РІСЊС‚Рµ СЃСЃС‹Р»РєСѓ РЅР° РїР»РµР№Р»РёСЃС‚ SoundCloud."));
+            emit errorOccurred(tr("client_id сохранён. Теперь вставьте ссылку на плейлист SoundCloud."));
             return;
         }
     } else {
-        // Р•СЃР»Рё РІ URL СѓР¶Рµ РµСЃС‚СЊ client_id, СЃРѕС…СЂР°РЅРёРј РµРіРѕ РєР°Рє Р°РєС‚СѓР°Р»СЊРЅС‹Р№.
+        // Если в URL уже есть client_id, сохраним его как актуальный.
         const QUrl parsed(trimmed);
         const QUrlQuery q(parsed);
         const QString cid = q.queryItemValue(QStringLiteral("client_id")).trimmed();
@@ -123,14 +300,14 @@ void SoundCloudClient::loadPlaylist(const QString &url)
             setClientId(cid);
     }
 
-    // РќРѕРІР°СЏ Р·Р°РіСЂСѓР·РєР° РѕС‚РјРµРЅСЏРµС‚ РїСЂРµРґС‹РґСѓС‰СѓСЋ (РёРіРЅРѕСЂРёСЂСѓРµРј СЃС‚Р°СЂС‹Рµ РѕС‚РІРµС‚С‹ РїРѕ generation).
+    // Новая загрузка отменяет предыдущую (игнорируем старые ответы по generation).
     ++m_generation;
     resetState();
     setLoading(true);
 
     const quint64 generation = m_generation;
 
-    // РЎРѕРєСЂР°С‰С‘РЅРЅС‹Рµ СЃСЃС‹Р»РєРё on.soundcloud.com СЃРЅР°С‡Р°Р»Р° СЂР°Р·РІРѕСЂР°С‡РёРІР°РµРј РґРѕ РїРѕР»РЅРѕРіРѕ URL.
+    // Сокращённые ссылки on.soundcloud.com сначала разворачиваем до полного URL.
     if (trimmed.contains(QStringLiteral("on.soundcloud.com"), Qt::CaseInsensitive)) {
         QNetworkRequest request{QUrl(trimmed)};
         request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
@@ -142,7 +319,7 @@ void SoundCloudClient::loadPlaylist(const QString &url)
             if (generation != m_generation)
                 return;
             if (reply->error() != QNetworkReply::NoError) {
-                emit errorOccurred(tr("РќРµ СѓРґР°Р»РѕСЃСЊ РѕС‚РєСЂС‹С‚СЊ СЃСЃС‹Р»РєСѓ SoundCloud: %1")
+                emit errorOccurred(tr("Не удалось открыть ссылку SoundCloud: %1")
                                        .arg(reply->errorString()));
                 setLoading(false);
                 return;
@@ -174,7 +351,7 @@ void SoundCloudClient::resolveUrl(const QString &url)
             reply->deleteLater();
             return;
         }
-        // Fallback РЅР° СЃС‚Р°СЂС‹Р№ resolve endpoint РїСЂРё auth-РѕС€РёР±РєРµ.
+        // Fallback на старый resolve endpoint при auth-ошибке.
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const bool isV2 = reply->url().host().contains(QStringLiteral("api-v2.soundcloud.com"))
                           || reply->request().url().host().contains(QStringLiteral("api-v2.soundcloud.com"));
@@ -214,14 +391,14 @@ void SoundCloudClient::handleResolveReply(QNetworkReply *reply)
                                      || body.contains(QStringLiteral("client_id"))
                                      || body.contains(QStringLiteral("oauth"));
         if (clientIdProblem) {
-            emit errorOccurred(tr("SoundCloud РѕС‚РєР»РѕРЅРёР» Р·Р°РїСЂРѕСЃ (HTTP %1). "
-                                  "Client ID РЅРµРґРµР№СЃС‚РІРёС‚РµР»РµРЅ/СѓСЃС‚Р°СЂРµР». "
-                                  "РЈРєР°Р¶РёС‚Рµ Р°РєС‚СѓР°Р»СЊРЅС‹Р№ client_id РІ РЅР°СЃС‚СЂРѕР№РєР°С… Рё РїРѕРїСЂРѕР±СѓР№С‚Рµ СЃРЅРѕРІР°.")
+            emit errorOccurred(tr("SoundCloud отклонил запрос (HTTP %1). "
+                                  "Client ID недействителен/устарел. "
+                                  "Укажите актуальный client_id в настройках и попробуйте снова.")
                                    .arg(status));
         } else if (status == 404) {
-            emit errorOccurred(tr("SoundCloud РЅРµ РЅР°С€С‘Р» СЂРµСЃСѓСЂСЃ (HTTP 404). "
-                                  "РџСЂРѕРІРµСЂСЊС‚Рµ СЃСЃС‹Р»РєСѓ РЅР° РїР»РµР№Р»РёСЃС‚/С‚СЂРµРє. "
-                                  "Р•СЃР»Рё СЃСЃС‹Р»РєР° РІРµСЂРЅР°СЏ, РїСЂРёС‡РёРЅРѕР№ РјРѕР¶РµС‚ Р±С‹С‚СЊ СѓСЃС‚Р°СЂРµРІС€РёР№ client_id."));
+            emit errorOccurred(tr("SoundCloud не нашёл ресурс (HTTP 404). "
+                                  "Проверьте ссылку на плейлист/трек. "
+                                  "Если ссылка верная, причиной может быть устаревший client_id."));
         } else {
             emit errorOccurred(tr("SoundCloud: %1").arg(reply->errorString()));
         }
@@ -232,7 +409,7 @@ void SoundCloudClient::handleResolveReply(QNetworkReply *reply)
     QJsonParseError parseError;
     const QJsonDocument doc = QJsonDocument::fromJson(reply->readAll(), &parseError);
     if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
-        emit errorOccurred(tr("РќРµРІРµСЂРЅС‹Р№ РѕС‚РІРµС‚ РѕС‚ SoundCloud"));
+        emit errorOccurred(tr("Неверный ответ от SoundCloud"));
         setLoading(false);
         return;
     }
@@ -253,7 +430,7 @@ void SoundCloudClient::handleResolveReply(QNetworkReply *reply)
         return;
     }
 
-    emit errorOccurred(tr("РЎСЃС‹Р»РєР° РЅРµ СЏРІР»СЏРµС‚СЃСЏ РїР»РµР№Р»РёСЃС‚РѕРј РёР»Рё С‚СЂРµРєРѕРј SoundCloud"));
+    emit errorOccurred(tr("Ссылка не является плейлистом или треком SoundCloud"));
     setLoading(false);
 }
 
@@ -267,7 +444,7 @@ QString SoundCloudClient::withClientId(const QString &url) const
     if (m_clientId.trimmed().isEmpty())
         return url;
 
-    // Р’СЃРµРіРґР° РёСЃРїРѕР»СЊР·СѓРµРј Р°РєС‚СѓР°Р»СЊРЅС‹Р№ client_id РёР· РЅР°СЃС‚СЂРѕРµРє РїСЂРёР»РѕР¶РµРЅРёСЏ.
+    // Всегда используем актуальный client_id из настроек приложения.
     if (q.hasQueryItem(QStringLiteral("client_id")))
         q.removeAllQueryItems(QStringLiteral("client_id"));
     q.addQueryItem(QStringLiteral("client_id"), m_clientId.trimmed());
@@ -336,6 +513,40 @@ QStringList SoundCloudClient::pickTranscodingUrls(const QJsonObject &track)
     return result;
 }
 
+QString SoundCloudClient::pickProgressiveDownloadUrl(const QJsonObject &track)
+{
+    const QJsonArray transcodings =
+        track.value(QStringLiteral("media")).toObject().value(QStringLiteral("transcodings")).toArray();
+
+    QString fallback;
+    for (const QJsonValue &v : transcodings) {
+        const QJsonObject t = v.toObject();
+        const QString protocol =
+            t.value(QStringLiteral("format")).toObject().value(QStringLiteral("protocol")).toString().toLower();
+        const QString url = t.value(QStringLiteral("url")).toString();
+        if (url.isEmpty() || protocol != QStringLiteral("progressive"))
+            continue;
+
+        const QString preset = t.value(QStringLiteral("preset")).toString().toLower();
+        const QString mime =
+            t.value(QStringLiteral("format")).toObject().value(QStringLiteral("mime_type")).toString().toLower();
+        // abr_sq advertised as audio/mpegurl returns 404 on current tracks.
+        const bool brokenMpegUrl = preset.contains(QStringLiteral("abr_sq"))
+                                   || mime == QStringLiteral("audio/mpegurl");
+        const bool isMp3 = !brokenMpegUrl
+                           && (preset.contains(QStringLiteral("mp3"))
+                               || mime == QStringLiteral("audio/mpeg"));
+        if (isMp3) {
+            // Prefer the highest bitrate MP3 if there are several presets.
+            if (preset.contains(QStringLiteral("128")))
+                return url;
+            if (fallback.isEmpty())
+                fallback = url;
+        }
+    }
+    return fallback;
+}
+
 SoundCloudClient::PendingTrack SoundCloudClient::trackFromObject(const QJsonObject &track) const
 {
     PendingTrack t;
@@ -349,12 +560,12 @@ SoundCloudClient::PendingTrack SoundCloudClient::trackFromObject(const QJsonObje
     const bool streamable = streamableVal.isBool() ? streamableVal.toBool() : true;
     const QString policy = track.value(QStringLiteral("policy")).toString().toUpper();
     const QString access = track.value(QStringLiteral("access")).toString().toLower();
-    // Р‘Р»РѕРєРёСЂСѓРµРј С‚РѕР»СЊРєРѕ СЏРІРЅРѕ РЅРµРґРѕСЃС‚СѓРїРЅС‹Рµ С‚СЂРµРєРё. РћС‚СЃСѓС‚СЃС‚РІСѓСЋС‰РёРµ РїРѕР»СЏ РЅРµ СЃС‡РёС‚Р°РµРј Р±Р»РѕРєРёСЂРѕРІРєРѕР№.
+    // Блокируем только явно недоступные треки. Отсутствующие поля не считаем блокировкой.
     const bool blocked = (streamableVal.isBool() && !streamable)
                          || policy == QStringLiteral("BLOCK")
                          || access == QStringLiteral("blocked");
     if (blocked)
-        return t; // title СЃРѕС…СЂР°РЅС‘РЅ, РЅРѕ locator РїСѓСЃС‚РѕР№ -> С‚СЂРµРє Р±СѓРґРµС‚ РїСЂРѕРїСѓС‰РµРЅ
+        return t; // title сохранён, но locator пустой -> трек будет пропущен
 
     QStringList candidates = pickTranscodingUrls(track);
 
@@ -367,36 +578,75 @@ SoundCloudClient::PendingTrack SoundCloudClient::trackFromObject(const QJsonObje
         candidates.append(QStringLiteral("https://api.soundcloud.com/tracks/%1/stream").arg(t.id));
     }
 
-    // РќРѕСЂРјР°Р»РёР·СѓРµРј (client_id + СѓРЅРёРєР°Р»СЊРЅРѕСЃС‚СЊ), СЃРѕС…СЂР°РЅСЏСЏ РїРѕСЂСЏРґРѕРє.
-    QStringList normalized;
-    QSet<QString> seen;
-    for (const QString &c : candidates) {
+    // Нормализуем (client_id + уникальность), сохраняя порядок.
+    const auto normalizeUrl = [this, &t](const QString &c) {
         QString u = withClientId(c);
-        if (u.isEmpty() || seen.contains(u))
-            continue;
-        // РќРµРєРѕС‚РѕСЂС‹Рµ С‚СЂРµРєРё С‚СЂРµР±СѓСЋС‚ track_authorization РІ query.
-        if (!t.trackAuthorization.isEmpty() && !u.contains(QStringLiteral("track_authorization="))) {
+        if (u.isEmpty())
+            return u;
+        // Некоторые треки требуют track_authorization в query.
+        if (!t.trackAuthorization.isEmpty()
+            && !u.contains(QStringLiteral("track_authorization="))) {
             QUrl qu(u);
             QUrlQuery qq(qu);
             qq.addQueryItem(QStringLiteral("track_authorization"), t.trackAuthorization);
             qu.setQuery(qq);
             u = qu.toString();
         }
+        return u;
+    };
+
+    QStringList normalized;
+    QSet<QString> seen;
+    for (const QString &c : candidates) {
+        const QString u = normalizeUrl(c);
+        if (u.isEmpty() || seen.contains(u))
+            continue;
         seen.insert(u);
         normalized.append(u);
     }
 
     t.candidates = normalized;
-    if (!t.candidates.isEmpty())
+    if (!t.candidates.isEmpty()) {
+        t.refreshUrl = t.candidates.first();
         t.locatorUrl = t.candidates.takeFirst();
+    }
+
+    // Progressive MP3 (если есть) — самый удобный вариант для сохранения
+    // в локальный файл: не нужно собирать HLS-фрагменты.
+    const QString progressive = pickProgressiveDownloadUrl(track);
+    if (!progressive.isEmpty())
+        t.downloadUrl = normalizeUrl(progressive);
+
     return t;
+}
+
+Song SoundCloudClient::songFromSearchTrack(const QJsonObject &track) const
+{
+    Song song;
+    const PendingTrack pending = trackFromObject(track);
+    if (pending.title.isEmpty() || pending.locatorUrl.isEmpty())
+        return song;
+
+    song.title = pending.title;
+    song.artist = pending.artist.isEmpty() ? tr("SoundCloud") : pending.artist;
+    // Источник совпадает со стабильным locator'ом: плеер сам получит по нему
+    // свежую подписанную ссылку (JSON/HLS) прямо перед воспроизведением.
+    song.source = pending.locatorUrl;
+    song.refreshSource = pending.refreshUrl.isEmpty() ? pending.locatorUrl
+                                                      : pending.refreshUrl;
+    song.downloadSource = pending.downloadUrl;
+    // Ключ, не зависящий от подписанных ссылок: по нему кнопка загрузки
+    // понимает, что трек уже сохранён (см. DownloadManager::isDownloaded).
+    if (pending.id > 0)
+        song.downloadKey = QStringLiteral("soundcloud:%1").arg(pending.id);
+    return song;
 }
 
 void SoundCloudClient::enqueueTrack(const QJsonObject &track, int originalIndex)
 {
     Q_UNUSED(originalIndex);
     const PendingTrack t = trackFromObject(track);
-    // РџСЂРѕРїСѓСЃРєР°РµРј СЏРІРЅРѕ РЅРµРґРѕСЃС‚СѓРїРЅС‹Рµ/РЅРµСЃС‚СЂРёРјР°Р±РµР»СЊРЅС‹Рµ С‚СЂРµРєРё Р±РµР· РјРµС‚Р°РґР°РЅРЅС‹С….
+    // Пропускаем явно недоступные/нестримабельные треки без метаданных.
     if (t.title.isEmpty() || t.locatorUrl.isEmpty())
         return;
     m_orderedTracks.append(t);
@@ -409,8 +659,8 @@ void SoundCloudClient::fetchTracks(const QJsonArray &tracksArray)
     m_pendingTrackIds.clear();
     m_orderedTracks.reserve(tracksArray.size());
 
-    // РџР»РµР№Р»РёСЃС‚ РјРѕР¶РµС‚ РІРѕР·РІСЂР°С‰Р°С‚СЊ СѓСЂРµР·Р°РЅРЅС‹Рµ РѕР±СЉРµРєС‚С‹ С‚СЂРµРєРѕРІ (С‡Р°СЃС‚Рѕ С‚РѕР»СЊРєРѕ id).
-    // РЎРѕС…СЂР°РЅСЏРµРј РїРѕСЂСЏРґРѕРє Рё РґРѕР·Р°РіСЂСѓР¶Р°РµРј РЅРµРґРѕСЃС‚Р°СЋС‰РёРµ РјРµС‚Р°РґР°РЅРЅС‹Рµ Р±Р°С‚С‡Р°РјРё.
+    // Плейлист может возвращать урезанные объекты треков (часто только id).
+    // Сохраняем порядок и дозагружаем недостающие метаданные батчами.
     QList<qint64> orderedIds;
     orderedIds.reserve(tracksArray.size());
     QSet<qint64> seen;
@@ -433,9 +683,9 @@ void SoundCloudClient::fetchTracks(const QJsonArray &tracksArray)
         }
     }
 
-    // Р•СЃР»Рё СЌС‚Рѕ Р±С‹Р» РѕРґРёРЅРѕС‡РЅС‹Р№ С‚СЂРµРє СЃ РїРѕР»РЅС‹РјРё РґР°РЅРЅС‹РјРё (РёР»Рё РЅРµС‚ ids) вЂ” РѕР±СЂР°Р±РѕС‚Р°РµРј РЅР°РїСЂСЏРјСѓСЋ.
+    // Если это был одиночный трек с полными данными (или нет ids) — обработаем напрямую.
     if (orderedIds.isEmpty()) {
-        // fallback: РїРѕРїСЂРѕР±СѓРµРј РєР°Рє РѕРґРёРЅРѕС‡РЅС‹Р№ РѕР±СЉРµРєС‚
+        // fallback: попробуем как одиночный объект
         for (const QJsonValue &value : tracksArray) {
             const QJsonObject track = value.toObject();
             if (!track.value(QStringLiteral("title")).toString().isEmpty())
@@ -445,11 +695,11 @@ void SoundCloudClient::fetchTracks(const QJsonArray &tracksArray)
         return;
     }
 
-    // Р—Р°РїРѕРјРЅРёРј РїРѕСЂСЏРґРѕРє id, С‡С‚РѕР±С‹ РїРѕСЃР»Рµ РґРѕР·Р°РіСЂСѓР·РєРё РІРѕСЃСЃС‚Р°РЅРѕРІРёС‚СЊ РїРѕСЃР»РµРґРѕРІР°С‚РµР»СЊРЅРѕСЃС‚СЊ.
-    // Р’СЂРµРјРµРЅРЅРѕ РїРѕР»РѕР¶РёРј ids РІ m_pendingTrackIds РґР»СЏ РґРѕР·Р°РіСЂСѓР·РєРё, Р° РїРѕСЂСЏРґРѕРє СЃРѕС…СЂР°РЅРёРј РѕС‚РґРµР»СЊРЅРѕ
-    // С‡РµСЂРµР· m_tracksById + orderedIds. РСЃРїРѕР»СЊР·СѓРµРј m_orderedTracks РєР°Рє РєРѕРЅС‚РµР№РЅРµСЂ РїРѕСЂСЏРґРєР° РїРѕР·Р¶Рµ.
-    // РҐР°Рє: СЃРѕС…СЂР°РЅРёРј РїРѕСЂСЏРґРѕРє РІ m_playlistTitle РЅРµ Р±СѓРґРµРј; РёСЃРїРѕР»СЊР·СѓРµРј Р»РѕРєР°Р»СЊРЅС‹Р№ Р·Р°С…РІР°С‚ С‡РµСЂРµР· Р»СЏРјР±РґС‹ РЅРµРІРѕР·РјРѕР¶РЅРѕ.
-    // РџРѕСЌС‚РѕРјСѓ СЃРѕС…СЂР°РЅСЏРµРј РїРѕСЂСЏРґРѕРє ids РІ m_orderedTracks РєР°Рє placeholder РїРѕ id.
+    // Запомним порядок id, чтобы после дозагрузки восстановить последовательность.
+    // Временно положим ids в m_pendingTrackIds для дозагрузки, а порядок сохраним отдельно
+    // через m_tracksById + orderedIds. Используем m_orderedTracks как контейнер порядка позже.
+    // Хак: сохраним порядок в m_playlistTitle не будем; используем локальный захват через лямбды невозможно.
+    // Поэтому сохраняем порядок ids в m_orderedTracks как placeholder по id.
     m_orderedTracks.clear();
     m_orderedTracks.reserve(orderedIds.size());
     for (int id : orderedIds) {
@@ -459,7 +709,7 @@ void SoundCloudClient::fetchTracks(const QJsonArray &tracksArray)
     }
 
     if (m_pendingTrackIds.isEmpty()) {
-        // Р’СЃРµ РґР°РЅРЅС‹Рµ СѓР¶Рµ РµСЃС‚СЊ.
+        // Все данные уже есть.
         QVector<PendingTrack> resolved;
         resolved.reserve(m_orderedTracks.size());
         for (const PendingTrack &ph : m_orderedTracks) {
@@ -475,7 +725,7 @@ void SoundCloudClient::fetchTracks(const QJsonArray &tracksArray)
         return;
     }
 
-    // Р‘Р°С‚С‡-РґРѕР·Р°РіСЂСѓР·РєР° РЅРµРґРѕСЃС‚Р°СЋС‰РёС… С‚СЂРµРєРѕРІ.
+    // Батч-дозагрузка недостающих треков.
     const int batchSize = 20;
     m_batchesPending = 0;
     for (int i = 0; i < m_pendingTrackIds.size(); i += batchSize) {
@@ -522,14 +772,14 @@ void SoundCloudClient::fetchTrackBatch(const QStringList &ids)
                 }
             }
         } else {
-            // РќРµ С„Р°С‚Р°Р»СЊРЅРѕ: С‡Р°СЃС‚СЊ С‚СЂРµРєРѕРІ РјРѕР¶РµС‚ РЅРµ РґРѕРіСЂСѓР·РёС‚СЊСЃСЏ, РѕС‚РґР°С‘Рј РѕСЃС‚Р°Р»СЊРЅРѕРµ.
+            // Не фатально: часть треков может не догрузиться, отдаём остальное.
             ++m_resolveFailures;
         }
 
         if (m_batchesPending > 0)
             return;
 
-        // РЎРѕР±РёСЂР°РµРј С„РёРЅР°Р»СЊРЅС‹Р№ СЃРїРёСЃРѕРє РІ РёСЃС…РѕРґРЅРѕРј РїРѕСЂСЏРґРєРµ.
+        // Собираем финальный список в исходном порядке.
         QVector<PendingTrack> resolved;
         resolved.reserve(m_orderedTracks.size());
         QSet<qint64> emitted;
@@ -552,8 +802,8 @@ void SoundCloudClient::fetchTrackBatch(const QStringList &ids)
 void SoundCloudClient::startStreamResolution()
 {
     if (m_orderedTracks.isEmpty()) {
-        emit errorOccurred(tr("РќРµ СѓРґР°Р»РѕСЃСЊ РїРѕР»СѓС‡РёС‚СЊ С‚СЂРµРєРё РёР· РїР»РµР№Р»РёСЃС‚Р°. "
-                              "РџСЂРѕРІРµСЂСЊС‚Рµ СЃСЃС‹Р»РєСѓ РёР»Рё РґРѕСЃС‚СѓРїРЅРѕСЃС‚СЊ РїР»РµР№Р»РёСЃС‚Р°."));
+        emit errorOccurred(tr("Не удалось получить треки из плейлиста. "
+                              "Проверьте ссылку или доступность плейлиста."));
         setLoading(false);
         return;
     }
@@ -562,8 +812,8 @@ void SoundCloudClient::startStreamResolution()
     m_activeResolutions = 0;
     m_finishing = false;
 
-    // РџРѕСЃР»РµРґРѕРІР°С‚РµР»СЊРЅРѕ (1 Р·Р°РїСЂРѕСЃ), С‡С‚РѕР±С‹ Р±РµР·РѕРїР°СЃРЅРѕ РїРµСЂРµРёРіСЂС‹РІР°С‚СЊ fallback-РєР°РЅРґРёРґР°С‚С‹
-    // РґР»СЏ РѕРґРЅРѕРіРѕ С‚СЂРµРєР° Р±РµР· РіРѕРЅРѕРє. Р—Р°РїСЂРѕСЃС‹ РјР°Р»РµРЅСЊРєРёРµ (JSON/redirect), СЌС‚РѕРіРѕ РґРѕСЃС‚Р°С‚РѕС‡РЅРѕ.
+    // Последовательно (1 запрос), чтобы безопасно переигрывать fallback-кандидаты
+    // для одного трека без гонок. Запросы маленькие (JSON/redirect), этого достаточно.
     resolveNextStream();
 }
 
@@ -572,9 +822,9 @@ void SoundCloudClient::resolveNextStream()
     if (m_finishing)
         return;
 
-    // Р РµР·РѕР»РІРёРј С‚РѕР»СЊРєРѕ transcoding-Р»РѕРєР°С‚РѕСЂС‹ (/media/soundcloud:tracks:...),
-    // РїРѕС‚РѕРјСѓ С‡С‚Рѕ РѕРЅРё РІРѕР·РІСЂР°С‰Р°СЋС‚ JSON {"url":"..."} Рё РїР»РµРµСЂ РёС… РЅРµ РїРѕРЅРёРјР°РµС‚.
-    // /tracks/{id}/stream РѕСЃС‚Р°РІР»СЏРµРј РєР°Рє РµСЃС‚СЊ: QMediaPlayer/Р±РµРєРµРЅРґ СЃР°Рј СЃР»РµРґСѓРµС‚ СЂРµРґРёСЂРµРєС‚Р°Рј.
+    // Резолвим только transcoding-локаторы (/media/soundcloud:tracks:...),
+    // потому что они возвращают JSON {"url":"..."} и плеер их не понимает.
+    // /tracks/{id}/stream оставляем как есть: QMediaPlayer/бекенд сам следует редиректам.
     while (m_nextResolveIndex < m_orderedTracks.size()) {
         PendingTrack &t = m_orderedTracks[m_nextResolveIndex];
         if (t.locatorUrl.isEmpty()) {
@@ -594,7 +844,7 @@ void SoundCloudClient::resolveNextStream()
         if (isTranscodingLocatorUrl(t.locatorUrl) || isApiLocatorUrl(t.locatorUrl))
             break;
 
-        // РќРµРёР·РІРµСЃС‚РЅС‹Р№ РЅРµ-API URL: СЃС‡РёС‚Р°РµРј РµРіРѕ РїРѕС‚РµРЅС†РёР°Р»СЊРЅРѕ РїСЂРѕРёРіСЂС‹РІР°РµРјС‹Рј.
+        // Неизвестный не-API URL: считаем его потенциально проигрываемым.
         ++m_nextResolveIndex;
     }
 
@@ -612,19 +862,19 @@ void SoundCloudClient::resolveNextStream()
     QNetworkRequest request{QUrl(currentLocator)};
     request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("SomeSic/0.1"));
     request.setRawHeader("Accept", "application/json,*/*");
-    // Manual redirect: РЅРµ СЃРєР°С‡РёРІР°РµРј РїРѕС‚РµРЅС†РёР°Р»СЊРЅС‹Р№ РјРµРґРёР°-РѕС‚РІРµС‚ С†РµР»РёРєРѕРј.
+    // Manual redirect: не скачиваем потенциальный медиа-ответ целиком.
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                          QNetworkRequest::ManualRedirectPolicy);
     request.setTransferTimeout(15000);
 
     QNetworkReply *reply = m_network.get(request);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, index, generation]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, index, generation, currentLocator]() {
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const bool isRedirect = status >= 300 && status < 400;
         const QString contentType = reply->header(QNetworkRequest::ContentTypeHeader).toString().toLower();
         const QUrl replyUrl = reply->url();
 
-        // Р•СЃР»Рё СЌС‚Рѕ СѓР¶Рµ РјРµРґРёР°-РѕС‚РІРµС‚ (РЅРµ redirect), РЅРµ С‡РёС‚Р°РµРј С‚РµР»Рѕ РІ РїР°РјСЏС‚СЊ.
+        // Если это уже медиа-ответ (не redirect), не читаем тело в память.
         const bool looksLikeMediaResponse =
             contentType.startsWith(QStringLiteral("audio/"))
             || contentType.startsWith(QStringLiteral("video/"))
@@ -648,12 +898,12 @@ void SoundCloudClient::resolveNextStream()
             if (resolved.isValid() && !resolved.isEmpty())
                 setLocator(resolved.toString());
             else
-                failureDetail = QStringLiteral("redirect Р±РµР· Location");
+                failureDetail = QStringLiteral("redirect без Location");
         } else if (reply->error() == QNetworkReply::NoError) {
             if (looksLikeMediaResponse) {
-                // РљРѕРЅРµС‡РЅС‹Р№ URL СѓР¶Рµ РїСЂРёРіРѕРґРµРЅ РґР»СЏ РїР»РµРµСЂР°.
+                // Конечный URL уже пригоден для плеера.
                 setLocator(replyUrl.toString());
-                // Р’Р°Р¶РЅРѕ: РЅРµ С‡РёС‚Р°РµРј С‚РµР»Рѕ.
+                // Важно: не читаем тело.
                 reply->abort();
             } else {
                 const QByteArray body = reply->readAll();
@@ -664,15 +914,15 @@ void SoundCloudClient::resolveNextStream()
                     if (!mediaUrl.isEmpty())
                         setLocator(mediaUrl);
                     else
-                        failureDetail = QStringLiteral("JSON Р±РµР· url");
+                        failureDetail = QStringLiteral("JSON без url");
                 } else {
                     const QString bodyText = QString::fromUtf8(body).trimmed();
                     if (bodyText.startsWith(QStringLiteral("http")))
                         setLocator(bodyText);
                     else if (status == 200 && replyUrl.isValid())
-                        setLocator(replyUrl.toString()); // РїРѕСЃР»РµРґРЅРёР№ С€Р°РЅСЃ
+                        setLocator(replyUrl.toString()); // последний шанс
                     else
-                        failureDetail = QStringLiteral("РЅРµРѕР¶РёРґР°РЅРЅС‹Р№ РѕС‚РІРµС‚");
+                        failureDetail = QStringLiteral("неожиданный ответ");
                 }
             }
         } else {
@@ -688,14 +938,17 @@ void SoundCloudClient::resolveNextStream()
 
         if (resolvedOk && index >= 0 && index < m_orderedTracks.size()) {
             m_orderedTracks[index].locatorUrl = resolvedUrl;
+            // Запоминаем стабильный locator, по которому плеер сможет
+            // получить свежую подписанную ссылку перед воспроизведением.
+            m_orderedTracks[index].refreshUrl = currentLocator;
         } else if (index >= 0 && index < m_orderedTracks.size()) {
             if (!m_orderedTracks[index].candidates.isEmpty()) {
                 m_orderedTracks[index].locatorUrl = m_orderedTracks[index].candidates.takeFirst();
-                // РџРµСЂРµРѕР±СЂР°Р±РѕС‚Р°РµРј СЌС‚РѕС‚ РёРЅРґРµРєСЃ СЃРѕ СЃР»РµРґСѓСЋС‰РёРј РєР°РЅРґРёРґР°С‚РѕРј.
+                // Переобработаем этот индекс со следующим кандидатом.
                 if (m_nextResolveIndex > index)
                     m_nextResolveIndex = index;
             } else {
-                // РџРѕСЃР»РµРґРЅРёР№ fallback: РµСЃР»Рё РµСЃС‚СЊ id, РїРѕРїСЂРѕР±СѓРµРј РїСЂСЏРјРѕР№ stream endpoint.
+                // Последний fallback: если есть id, попробуем прямой stream endpoint.
                 if (m_orderedTracks[index].id > 0
                     && !isTrackStreamLocatorUrl(m_orderedTracks[index].locatorUrl)) {
                     const qint64 id = m_orderedTracks[index].id;
@@ -713,7 +966,7 @@ void SoundCloudClient::resolveNextStream()
                     ++m_resolveFailures;
                     if (!failureDetail.isEmpty())
                         m_lastResolveError = failureDetail;
-                    // РћСЃС‚Р°РІРёРј locator РєР°Рє РµСЃС‚СЊ; finishIfReady() РѕС‚С„РёР»СЊС‚СЂСѓРµС‚ РЅРµРїСЂРёРіРѕРґРЅС‹Р№.
+                    // Оставим locator как есть; finishIfReady() отфильтрует непригодный.
                 }
             }
         }
@@ -752,7 +1005,7 @@ void SoundCloudClient::finishIfReady()
             continue;
         }
 
-        // РќРµРёР·РІРµСЃС‚РЅС‹Рµ API-URL Р±РµР· РїСЂРёР·РЅР°РєРѕРІ РјРµРґРёР° Р»СѓС‡С€Рµ РЅРµ РѕС‚РґР°РІР°С‚СЊ РїР»РµРµСЂСѓ.
+        // Неизвестные API-URL без признаков медиа лучше не отдавать плееру.
         if (isApiLocatorUrl(t.locatorUrl) && !looksLikeDirectMediaUrl(t.locatorUrl)
             && !isTrackStreamLocatorUrl(t.locatorUrl)) {
             ++unresolvedApiLocators;
@@ -763,28 +1016,33 @@ void SoundCloudClient::finishIfReady()
         s.title = t.title;
         s.artist = t.artist.isEmpty() ? tr("SoundCloud") : t.artist;
         s.source = t.locatorUrl;
+        s.refreshSource = t.refreshUrl;
+        s.downloadSource = t.downloadUrl;
+        // Стабильный ключ для отметки «уже скачано» (см. Song.downloadKey).
+        if (t.id > 0)
+            s.downloadKey = QStringLiteral("soundcloud:%1").arg(t.id);
         songs.append(s);
     }
 
     if (songs.isEmpty()) {
         QString details;
         if (unresolvedApiLocators > 0)
-            details = tr(" (РЅРµ СѓРґР°Р»РѕСЃСЊ СЂР°Р·СЂРµС€РёС‚СЊ РїРѕС‚РѕРєРѕРІС‹Рµ URL РґР»СЏ %1 С‚СЂРµРє(РѕРІ))")
+            details = tr(" (не удалось разрешить потоковые URL для %1 трек(ов))")
                           .arg(unresolvedApiLocators);
         else if (missingMetadata > 0)
-            details = tr(" (С‚СЂРµРєРё Р±РµР· РґРѕСЃС‚СѓРїРЅС‹С… РјРµС‚Р°РґР°РЅРЅС‹С…/СЃС‚СЂРёРјР°: %1)")
+            details = tr(" (треки без доступных метаданных/стрима: %1)")
                           .arg(missingMetadata);
         if (!m_lastResolveError.isEmpty())
-            details += tr(" РџРѕСЃР»РµРґРЅСЏСЏ РѕС€РёР±РєР°: %1.").arg(m_lastResolveError);
+            details += tr(" Последняя ошибка: %1.").arg(m_lastResolveError);
 
-        emit errorOccurred(tr("РќРµ СѓРґР°Р»РѕСЃСЊ РїРѕР»СѓС‡РёС‚СЊ РїРѕС‚РѕРєРѕРІС‹Рµ СЃСЃС‹Р»РєРё РЅР° С‚СЂРµРєРё.%1 "
-                              "РџСЂРѕРІРµСЂСЊС‚Рµ client_id, РґРѕСЃС‚СѓРїРЅРѕСЃС‚СЊ РїР»РµР№Р»РёСЃС‚Р° Рё СЂРµРіРёРѕРЅР°Р»СЊРЅС‹Рµ РѕРіСЂР°РЅРёС‡РµРЅРёСЏ.")
+        emit errorOccurred(tr("Не удалось получить потоковые ссылки на треки.%1 "
+                              "Проверьте client_id, доступность плейлиста и региональные ограничения.")
                                .arg(details));
         setLoading(false);
         return;
     }
 
-    // РћСЃРІРѕР±РѕР¶РґР°РµРј РїСЂРѕРјРµР¶СѓС‚РѕС‡РЅС‹Рµ РґР°РЅРЅС‹Рµ РґРѕ СЌРјРёС‚Р° СЃРёРіРЅР°Р»Р° (РІР°Р¶РЅРѕ РЅР° Android).
+    // Освобождаем промежуточные данные до эмита сигнала (важно на Android).
     m_tracksById.clear();
     m_pendingTrackIds.clear();
 
@@ -797,7 +1055,7 @@ void SoundCloudClient::deactivate()
 {
     if (!m_active && !m_loading)
         return;
-    // РРЅРІР°Р»РёРґРёСЂСѓРµРј РЅРµР·Р°РІРµСЂС€С‘РЅРЅС‹Рµ СЃРµС‚РµРІС‹Рµ РѕС‚РІРµС‚С‹.
+    // Инвалидируем незавершённые сетевые ответы.
     ++m_generation;
     resetState();
     setLoading(false);
@@ -818,6 +1076,54 @@ void SoundCloudClient::setActive(bool active)
         return;
     m_active = active;
     emit activeChanged(active);
+}
+
+void SoundCloudClient::setSearching(bool searching)
+{
+    if (m_searching == searching)
+        return;
+    m_searching = searching;
+    emit searchingChanged();
+}
+
+void SoundCloudClient::setSearchError(const QString &message)
+{
+    if (m_searchError == message)
+        return;
+    m_searchError = message;
+    emit searchErrorChanged();
+}
+
+void SoundCloudClient::setLoadingMore(bool loading)
+{
+    if (m_searchLoadingMore == loading)
+        return;
+    m_searchLoadingMore = loading;
+    emit loadingMoreChanged();
+}
+
+void SoundCloudClient::setHasMoreResults(bool hasMore)
+{
+    if (m_searchHasMore == hasMore)
+        return;
+    m_searchHasMore = hasMore;
+    emit hasMoreResultsChanged();
+}
+
+void SoundCloudClient::setTotalResults(int total)
+{
+    if (m_searchTotal == total)
+        return;
+    m_searchTotal = total;
+    emit totalResultsChanged();
+}
+
+void SoundCloudClient::setSearchLimitReached(bool reached)
+{
+    if (m_searchLimitReached == reached)
+        return;
+    m_searchLimitReached = reached;
+    emit searchLimitReachedChanged();
 }
 
 
