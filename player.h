@@ -48,6 +48,9 @@ public:
     void setPlaylist(const QVector<Song> &songs);
     void setListeningStats(ListeningStats *stats);
 
+    // Called from platform media controls (Android notification / system transport controls).
+    void handleMediaAction(const QString &action);
+
     QString title() const { return m_title; }
     QString artist() const { return m_artist; }
     QString source() const { return m_source; }
@@ -153,6 +156,7 @@ private:
     void endListeningSession();
     void stopListeningClock();
     void maybeQualifySession();
+    void syncSystemMediaControls();
     void syncAndroidPlaybackService();
 
     QAudioOutput m_audioOutput;

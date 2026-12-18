@@ -34,6 +34,7 @@
 
 #include "listeningstats.h"
 #include "playbacklog.h"
+#include <QPointer>
 
 #ifdef Q_OS_WIN
 namespace {
@@ -226,11 +227,35 @@ void cleanupMediaCacheAt(const QString &cacheDir)
 }
 } // namespace
 
+#ifdef Q_OS_ANDROID
+static QPointer<Player> g_playerInstance;
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_somesic_SomeSicActivity_nativeOnMediaAction(JNIEnv *env, jclass, jstring action)
+{
+    const char *chars = env->GetStringUTFChars(action, nullptr);
+    const QString value = chars ? QString::fromUtf8(chars) : QString();
+    if (chars)
+        env->ReleaseStringUTFChars(action, chars);
+
+    QPointer<Player> player = g_playerInstance;
+    if (!player)
+        return;
+    QMetaObject::invokeMethod(player.data(), [player, value]() {
+        if (player)
+            player->handleMediaAction(value);
+    }, Qt::QueuedConnection);
+}
+#endif
+
 Player::Player(QObject *parent)
     : QObject(parent)
     , m_audioOutput(this)
     , m_player(this)
 {
+#ifdef Q_OS_ANDROID
+    g_playerInstance = this;
+#endif
     m_player.setAudioOutput(&m_audioOutput);
     m_audioOutput.setVolume(1.0);
 
@@ -283,8 +308,9 @@ Player::Player(QObject *parent)
                         flushListeningTime();
                 }
                 emit playbackStateChanged();
-                syncAndroidPlaybackService();
+                syncSystemMediaControls();
             });
+    connect(this, &Player::trackChanged, this, &Player::syncSystemMediaControls);
     connect(&m_player, &QMediaPlayer::positionChanged, this,
             [this](qint64) { emit positionChanged(); });
     connect(&m_player, &QMediaPlayer::durationChanged, this,
@@ -488,6 +514,10 @@ Player::Player(QObject *parent)
 
 Player::~Player()
 {
+#ifdef Q_OS_ANDROID
+    if (g_playerInstance == this)
+        g_playerInstance = nullptr;
+#endif
 #ifdef Q_OS_WIN
     m_audioOutputCheckTimer.stop();
     delete m_audioDeviceNotifier;
@@ -805,7 +835,7 @@ void Player::stop()
     cancelDownload();
     endListeningSession();
     emit playbackStateChanged();
-    syncAndroidPlaybackService();
+    syncSystemMediaControls();
 }
 
 void Player::playPrevious()
@@ -1463,21 +1493,104 @@ void Player::flushListeningTime()
     }
 }
 
-void Player::syncAndroidPlaybackService()
+void Player::handleMediaAction(const QString &action)
+{
+    const QString a = action.trimmed().toLower();
+    if (a == QStringLiteral("play")) {
+        play();
+    } else if (a == QStringLiteral("pause") || a == QStringLiteral("toggle")) {
+        togglePlayPause();
+    } else if (a == QStringLiteral("next")) {
+        playNext();
+    } else if (a == QStringLiteral("previous") || a == QStringLiteral("prev")) {
+        playPrevious();
+    } else if (a == QStringLiteral("stop")) {
+        stop();
+    }
+}
+
+void Player::syncSystemMediaControls()
 {
 #ifdef Q_OS_ANDROID
-    // Служба нужна, только когда есть трек: пауза оставляет её включённой,
-    // чтобы воспроизведение можно было продолжить из уведомления.
-    const bool active = !m_source.isEmpty()
-            && (m_player.playbackState() == QMediaPlayer::PlayingState
-                || m_player.playbackState() == QMediaPlayer::PausedState);
+    if (QNativeInterface::QAndroidApplication::sdkVersion() < 21)
+        return;
+
+    const bool active = !m_source.isEmpty();
+    const bool playing = m_player.playbackState() == QMediaPlayer::PlayingState;
+    const QString title = m_title.isEmpty() ? QStringLiteral("SomeSic") : m_title;
+    const QString artist = m_artist;
+
     QJniObject::callStaticMethod<void>(
-            "org/somesic/SomeSicActivity", "setPlaybackActive", "(Z)V", active);
+            "org/somesic/SomeSicActivity",
+            "setPlaybackState",
+            "(ZLjava/lang/String;Ljava/lang/String;Z)V",
+            active,
+            QJniObject::fromString(title).object<jstring>(),
+            QJniObject::fromString(artist).object<jstring>(),
+            playing);
 #else
     Q_UNUSED(this);
 #endif
 }
 
+void Player::handleMediaAction(const QString &action)
+{
+    const QString a = action.trimmed().toLower();
+    if (a == QStringLiteral("play")) {
+        play();
+    } else if (a == QStringLiteral("pause") || a == QStringLiteral("toggle")) {
+        togglePlayPause();
+    } else if (a == QStringLiteral("next")) {
+        playNext();
+    } else if (a == QStringLiteral("previous") || a == QStringLiteral("prev")) {
+        playPrevious();
+    } else if (a == QStringLiteral("stop")) {
+        stop();
+    }
+}
+
+void Player::syncSystemMediaControls()
+{
+#ifdef Q_OS_ANDROID
+    if (QNativeInterface::QAndroidApplication::sdkVersion() < 21)
+        return;
+
+    const bool active = !m_source.isEmpty();
+    const bool playing = m_player.playbackState() == QMediaPlayer::PlayingState;
+    const QString title = m_title.isEmpty() ? QStringLiteral("SomeSic") : m_title;
+    const QString artist = m_artist;
+
+    QJniObject::callStaticMethod<void>(
+            "org/somesic/SomeSicActivity",
+            "setPlaybackState",
+            "(ZLjava/lang/String;Ljava/lang/String;Z)V",
+            active,
+            QJniObject::fromString(title).object<jstring>(),
+            QJniObject::fromString(artist).object<jstring>(),
+            playing);
+#else
+    Q_UNUSED(this);
+#endif
+}
+
+void Player::syncAndroidPlaybackService()
+{
+#ifdef Q_OS_ANDROID
+    // Keep service active while a track is loaded so playback can be resumed from notification.
+    const bool active = !m_source.isEmpty();
+    const bool playing = m_player.playbackState() == QMediaPlayer::PlayingState;
+    QJniObject::callStaticMethod<void>(
+            "org/somesic/SomeSicActivity",
+            "setPlaybackState",
+            "(ZLjava/lang/String;Ljava/lang/String;Z)V",
+            active,
+            QJniObject::fromString(m_title.isEmpty() ? QStringLiteral("SomeSic") : m_title).object<jstring>(),
+            QJniObject::fromString(m_artist).object<jstring>(),
+            playing);
+#else
+    Q_UNUSED(this);
+#endif
+}
 void Player::startListeningSession(const QString &source, const QString &title,
                                    const QString &artist)
 {

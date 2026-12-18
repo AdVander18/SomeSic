@@ -15,12 +15,18 @@ public class SomeSicActivity extends QtActivity
 
     private static SomeSicActivity instance;
     private static boolean playbackServiceActive;
+    private static String lastTitle = "SomeSic";
+    private static String lastArtist = "";
+    private static boolean lastPlaying = false;
+    private static boolean lastHasTrack = false;
 
     static native void nativeOnFolderPicked(String uri);
 
     static native void nativeOnDownloadFolderPicked(String uri);
 
     static native void nativeOnVkTokenReceived(String token);
+
+    static native void nativeOnMediaAction(String action);
 
     @Override
     public void onCreate(Bundle savedInstanceState)
@@ -39,19 +45,33 @@ public class SomeSicActivity extends QtActivity
 
     public static void setPlaybackActive(boolean active)
     {
+        setPlaybackState(active, lastTitle, lastArtist, lastPlaying);
+    }
+
+    public static void setPlaybackState(boolean active, String title, String artist, boolean playing)
+    {
         final SomeSicActivity activity = instance;
-        if (activity == null || active == playbackServiceActive)
+        lastHasTrack = active;
+        lastTitle = (title == null || title.isEmpty()) ? "SomeSic" : title;
+        lastArtist = artist == null ? "" : artist;
+        lastPlaying = playing;
+
+        if (activity == null)
             return;
+
         final Intent intent = new Intent(activity, PlaybackService.class);
+        PlaybackService.updateState(lastTitle, lastArtist, lastPlaying, lastHasTrack);
+
         if (active) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
                 activity.startForegroundService(intent);
             else
                 activity.startService(intent);
+            playbackServiceActive = true;
         } else {
             activity.stopService(intent);
+            playbackServiceActive = false;
         }
-        playbackServiceActive = active;
     }
 
     public static void pickFolder()
