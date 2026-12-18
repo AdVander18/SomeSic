@@ -1,6 +1,7 @@
 #include "player.h"
 
 #include <QCryptographicHash>
+#include <QAudioDevice>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDebug>
@@ -8,16 +9,150 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMediaDevices>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QStandardPaths>
+#include <QtConcurrentRun>
+
+#ifdef Q_OS_WIN
+#include <mmdeviceapi.h>
+#include <objbase.h>
+
+#include <atomic>
+#endif
 
 #include <algorithm>
 #include <utility>
 
 #include "listeningstats.h"
+#include "playbacklog.h"
+
+#ifdef Q_OS_WIN
+namespace {
+const CLSID kDeviceEnumeratorClsid = {0xBCDE0395, 0xE52F, 0x467C,
+                                      {0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E}};
+const IID kDeviceEnumeratorIid = {0xA95664D2, 0x9614, 0x4F35,
+                                  {0xA7, 0x46, 0xDE, 0x8D, 0xB6, 0x36, 0x17, 0xE6}};
+const IID kNotificationClientIid = {0x7991EEC9, 0x7E89, 0x4D85,
+                                    {0x83, 0x90, 0x6C, 0x70, 0x3C, 0xEC, 0x60, 0xC0}};
+const IID kUnknownIid = {0x00000000, 0x0000, 0x0000,
+                         {0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
+} // namespace
+
+// Слушатель системных уведомлений WASAPI о смене устройства вывода по
+// умолчанию (подключение наушников, Bluetooth-колонки или выбор другого
+// устройства в настройках Windows).
+//
+// QMediaDevices::audioOutputsChanged здесь намеренно не используется:
+// перечисление устройств на некоторых системах (виртуальные аудиодрайверы)
+// само порождает поток уведомлений об изменении свойств эндпоинтов, и
+// реакция на них очередным перечислением зацикливает приложение. Этот
+// слушатель реагирует только на смену устройства по умолчанию.
+class PlayerAudioDeviceNotifier final : public IMMNotificationClient
+{
+public:
+    explicit PlayerAudioDeviceNotifier(Player *player)
+        : m_player(player)
+    {
+    }
+
+    ~PlayerAudioDeviceNotifier()
+    {
+        if (m_enumerator) {
+            // Отписываемся, пока COM ещё инициализирован: Qt освобождает его
+            // позже, в деструкторе QGuiApplication.
+            m_enumerator->UnregisterEndpointNotificationCallback(this);
+            m_enumerator->Release();
+            m_enumerator = nullptr;
+        }
+    }
+
+    bool start()
+    {
+        const HRESULT hr = CoCreateInstance(kDeviceEnumeratorClsid, nullptr, CLSCTX_ALL,
+                                            kDeviceEnumeratorIid,
+                                            reinterpret_cast<void **>(&m_enumerator));
+        if (FAILED(hr) || !m_enumerator)
+            return false;
+        return SUCCEEDED(m_enumerator->RegisterEndpointNotificationCallback(this));
+    }
+
+    // IUnknown
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **object) override
+    {
+        if (!object)
+            return E_POINTER;
+        if (IsEqualIID(riid, kUnknownIid) || IsEqualIID(riid, kNotificationClientIid)) {
+            *object = static_cast<IMMNotificationClient *>(this);
+            AddRef();
+            return S_OK;
+        }
+        *object = nullptr;
+        return E_NOINTERFACE;
+    }
+
+    ULONG STDMETHODCALLTYPE AddRef() override
+    {
+        return ++m_refCount;
+    }
+
+    ULONG STDMETHODCALLTYPE Release() override
+    {
+        const ULONG refCount = --m_refCount;
+        if (refCount == 0)
+            delete this;
+        return refCount;
+    }
+
+    // IMMNotificationClient: нужна только смена устройства по умолчанию.
+    HRESULT STDMETHODCALLTYPE OnDeviceAdded(LPCWSTR) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnDeviceRemoved(LPCWSTR) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR, DWORD) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnPropertyValueChanged(LPCWSTR, const PROPERTYKEY) override
+    {
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE OnDefaultDeviceChanged(EDataFlow flow, ERole role,
+                                                     LPCWSTR deviceId) override
+    {
+        Q_UNUSED(role);
+        // Реагируем на смену устройства по умолчанию для любой роли
+        // (eConsole/eMultimedia/eCommunications): Windows меняет их отдельными
+        // вызовами, и на некоторых драйверах приходит не только eMultimedia.
+        // Роль Qt не важна: применяется всё равно устройство из её списка.
+        if (flow != eRender)
+            return S_OK;
+        // Всплеск уведомлений (дубли и разные роли) сворачиваем в один вызов.
+        if (m_notified.exchange(true))
+            return S_OK;
+
+        const QString id = deviceId ? QString::fromWCharArray(deviceId) : QString();
+
+        // Уведомление приходит из потока MMDevAPI, применяем его в GUI-потоке.
+        // Если Player будет уничтожен, отложенный вызов отбрасывается.
+        QMetaObject::invokeMethod(
+            m_player,
+            [this, id] {
+                m_notified = false;
+                m_player->handleDefaultAudioOutputChanged(id);
+            },
+            Qt::QueuedConnection);
+        return S_OK;
+    }
+
+private:
+    Player *m_player;
+    IMMDeviceEnumerator *m_enumerator = nullptr;
+    std::atomic<ULONG> m_refCount{1};
+    std::atomic<bool> m_notified{false};
+};
+#endif // Q_OS_WIN
 
 namespace {
 // Как часто накопленное время отправляется в хранилище во время
@@ -37,6 +172,55 @@ QString hlsUriAttribute(const QString &line)
     const QRegularExpressionMatch match = re.match(line);
     return match.hasMatch() ? match.captured(1) : QString();
 }
+
+// Чистка кэша HLS-треков. Выполняется в фоновом потоке: обход каталога и
+// stat() каждого файла — это обращения к флеш-памяти, которые на холодном
+// старте Android заметно откладывали бы появление окна.
+void cleanupMediaCacheAt(const QString &cacheDir)
+{
+    QDir dir(cacheDir);
+    if (!dir.exists())
+        return;
+
+    const QDateTime now = QDateTime::currentDateTime();
+    const QDateTime maxAgeCutoff = now.addDays(-kMediaCacheMaxAgeDays);
+    // Файл, изменённый только что, может быть текущей загрузкой или
+    // воспроизведением — его трогать нельзя.
+    const QDateTime inUseCutoff = now.addSecs(-3600);
+
+    QFileInfoList files = dir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot);
+    for (const QFileInfo &file : files) {
+        if (file.lastModified() >= inUseCutoff)
+            continue;
+        // Недокачанный фрагмент после перезапуска бесполезен (его нельзя
+        // продолжить), а старые файлы просто занимают место.
+        if (file.suffix() == QStringLiteral("part")
+            || file.lastModified() < maxAgeCutoff) {
+            QFile::remove(file.absoluteFilePath());
+        }
+    }
+
+    // Держим общий размер кэша в разумных пределах: удаляем самые старые
+    // файлы, пока не уложимся в бюджет. Свежие файлы не трогаем.
+    files = dir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot);
+    qint64 total = 0;
+    for (const QFileInfo &file : files)
+        total += file.size();
+    if (total <= kMediaCacheMaxBytes)
+        return;
+
+    std::sort(files.begin(), files.end(), [](const QFileInfo &a, const QFileInfo &b) {
+        return a.lastModified() < b.lastModified();
+    });
+    for (const QFileInfo &file : files) {
+        if (total <= kMediaCacheMaxBytes)
+            break;
+        if (file.lastModified() >= inUseCutoff)
+            continue;
+        total -= file.size();
+        QFile::remove(file.absoluteFilePath());
+    }
+}
 } // namespace
 
 Player::Player(QObject *parent)
@@ -46,6 +230,31 @@ Player::Player(QObject *parent)
 {
     m_player.setAudioOutput(&m_audioOutput);
     m_audioOutput.setVolume(1.0);
+
+#ifdef Q_OS_WIN
+    // Следуем системному устройству вывода по умолчанию, как обычное
+    // Windows-приложение. Когда пользователь подключает наушники или
+    // Bluetooth-колонку, Windows делает их устройством по умолчанию.
+    // QAudioOutput сам устройство не меняет — оно зафиксировано при
+    // создании, поэтому переключаем вручную. На Android этого не делаем:
+    // там маршрутизацией звука занимается система.
+    m_audioOutputCheckTimer.setSingleShot(true);
+    // Qt обновляет кэш устройств примерно через 200 мс после уведомления,
+    // поэтому первая проверка выполняется чуть позже. Для Bluetooth/USB
+    // устройство может появляться в списке ещё позже — тогда проверка
+    // повторяется (см. applyDefaultAudioOutput()).
+    m_audioOutputCheckTimer.setInterval(250);
+    connect(&m_audioOutputCheckTimer, &QTimer::timeout, this,
+            &Player::applyDefaultAudioOutput);
+
+    m_audioDeviceNotifier = new PlayerAudioDeviceNotifier(this);
+    if (!m_audioDeviceNotifier->start()) {
+        qWarning() << "SomeSic: cannot subscribe to audio endpoint notifications";
+        delete m_audioDeviceNotifier;
+        m_audioDeviceNotifier = nullptr;
+    }
+    applyDefaultAudioOutput();
+#endif
 
     m_flushTimer.setInterval(kListeningFlushIntervalMs);
     m_flushTimer.setSingleShot(false);
@@ -77,33 +286,149 @@ Player::Player(QObject *parent)
     connect(&m_player, &QMediaPlayer::durationChanged, this,
             [this](qint64) { emit durationChanged(); });
     connect(&m_player, &QMediaPlayer::errorOccurred, this,
-            [this](QMediaPlayer::Error, const QString &message) {
+            [this](QMediaPlayer::Error error, const QString &message) {
+                // Пока трек скачивается в кэш, движок уже остановлен, и его
+                // ошибки ни на что не влияют: исход определит загрузка.
+                if (m_downloading) {
+                    logPlaybackIssue(
+                            QStringLiteral("media error while downloading, "
+                                           "ignored: \"%1\"").arg(message));
+                    return;
+                }
+
+                // Один и тот же сбой сетевого потока Qt присылает на каждом
+                // шаге демуксера: пока доигрывается буфер, сигнал повторяется
+                // десятки раз в секунду (в логе — до 150 повторов за 4 с).
+                // Обрабатываем сбой один раз за попытку воспроизведения,
+                // иначе один обрыв не только показывал бы ошибку, но и
+                // перелистывал бы весь плейлист (playNext на каждый повтор),
+                // а на конце трека — повторял запрос свежей ссылки у VK.
+                if (error != QMediaPlayer::NoError && !m_source.isEmpty()
+                    && m_handledErrorSource == m_source) {
+                    return;
+                }
+                if (error != QMediaPlayer::NoError)
+                    m_handledErrorSource = m_source;
+
                 // A cached HLS file may be corrupt or use an unsupported
-                // codec. Drop it and play the online stream instead.
+                // codec. Drop it and download it again with a fresh
+                // (re-resolved) SoundCloud URL.
                 bool retrying = false;
                 const QUrl current = m_player.source();
                 if (current.isLocalFile() && !m_cacheDir.isEmpty()
-                    && current.toLocalFile().startsWith(m_cacheDir + QLatin1Char('/'))) {
-                    const QString local = current.toLocalFile();
-                    QFile::remove(local);
-                    if (!m_source.isEmpty()) {
+                    && current.toLocalFile().startsWith(m_cacheDir + QLatin1Char('/'))
+                    && m_cacheRetrySource != m_source) {
+                    QFile::remove(current.toLocalFile());
+                    const QString source = m_source;
+                    if (!source.isEmpty()) {
                         retrying = true;
-                        const QUrl remote(m_source);
-                        QTimer::singleShot(0, this, [this, remote]() {
-                            m_player.setSource(remote);
-                            m_player.play();
+                        m_cacheRetrySource = source;
+                        QTimer::singleShot(0, this, [this, source]() {
+                            if (source != m_source)
+                                return;
+                            m_player.stop();
+                            m_player.setSource(QUrl());
+                            ensureLocalMedia(source);
                         });
                     }
                 }
-                if (!retrying)
+
+                // Сетевой поток иногда обрывается в последние секунды трека:
+                // демуксер сообщает об ошибке (обычно «Demuxing failed»)
+                // вместо чистого конца файла. Для пользователя это обычное
+                // окончание песни — переходим к следующей, не показывая
+                // ошибку. Допуск нужен потому, что позиция в момент ошибки
+                // отстаёт от реального конца файла: демуксер идёт впереди
+                // воспроизведения и узнаёт об обрыве заранее. Всё, что не
+                // попало в этот допуск, докачивается и доигрывается (см.
+                // ниже), поэтому запас можно держать небольшим.
+                const qint64 duration = m_player.duration();
+                const qint64 position = m_player.position();
+                const bool endOfStream = error != QMediaPlayer::NoError
+                        && duration > 0 && position > 0
+                        && duration - position <= 4000;
+                if (endOfStream && !retrying) {
+                    qWarning() << "SomeSic: treating playback error as end of track:"
+                               << message << position << "/" << duration;
+                }
+
+                // Обрыв посреди трека — это не конец песни: сеть или прокси
+                // закрыли соединение, а демуксер FFmpeg не умеет продолжать
+                // поток (Qt сообщает об ошибке на каждом шаге, пока не
+                // кончится буфер, после чего звук просто замирает). Ссылка
+                // ещё подписана и действительна, поэтому докачиваем файл в
+                // локальный кэш и продолжаем трек с прерванного места.
+                const bool networkStream = current.scheme() == QLatin1String("http")
+                        || current.scheme() == QLatin1String("https");
+                const bool canRecover = !retrying && !endOfStream
+                        && error == QMediaPlayer::ResourceError && networkStream
+                        && position > 5000
+                        && (duration <= 0 || duration - position > 4000)
+                        && m_streamRecoveryAttempts < 1;
+
+                logPlaybackIssue(
+                        QStringLiteral("media error=%1 \"%2\" pos=%3 dur=%4 "
+                                       "status=%5 state=%6 endOfTrack=%7 "
+                                       "recovering=%8 attempt=%9 retrying=%10 "
+                                       "loading=%11 source=%12 "
+                                       "playerSource=%13")
+                                .arg(int(error))
+                                .arg(message)
+                                .arg(position)
+                                .arg(duration)
+                                .arg(int(m_player.mediaStatus()))
+                                .arg(int(m_player.playbackState()))
+                                .arg(endOfStream ? 1 : 0)
+                                .arg(canRecover ? 1 : 0)
+                                .arg(m_streamRecoveryAttempts)
+                                .arg(retrying ? 1 : 0)
+                                .arg(m_loadingTrack ? 1 : 0)
+                                .arg(m_source)
+                                .arg(current.toString()));
+
+                if (canRecover) {
+                    // Сессию прослушивания не закрываем: трек тот же и
+                    // продолжается с прерванного места.
+                    recoverNetworkStream(position);
+                    return;
+                }
+
+                if (!retrying && !endOfStream) {
                     setErrorText(message);
+                    // Удалённые каталоги (VK) могут обновить истёкшую
+                    // подписанную ссылку и повторить запуск. Сброс ошибки
+                    // произойдёт автоматически в Player::play().
+                    if (error != QMediaPlayer::NoError && !message.isEmpty())
+                        emit playbackFailed(m_source);
+                } else if (endOfStream) {
+                    setErrorText({});
+                }
                 endListeningSession();
                 emit playbackStateChanged();
+
+                // playNext() перезапускает QMediaPlayer, поэтому вызываем его
+                // вне обработчика errorOccurred.
+                if (endOfStream && !retrying)
+                    QTimer::singleShot(0, this, [this]() { playNext(); });
             });
     connect(&m_player, &QMediaPlayer::mediaStatusChanged, this,
             [this](QMediaPlayer::MediaStatus status) {
                 if (status == QMediaPlayer::EndOfMedia)
                     playNext();
+
+                // Продолжение после обрыва потока: перемотка возможна только
+                // когда демуксер уже открыл источник (во время LoadingMedia
+                // QMediaPlayer игнорирует setPosition).
+                if (m_pendingResumePosition > 0
+                    && (status == QMediaPlayer::LoadedMedia
+                        || status == QMediaPlayer::BufferedMedia
+                        || status == QMediaPlayer::BufferingMedia
+                        || status == QMediaPlayer::StalledMedia)) {
+                    const qint64 target = m_pendingResumePosition;
+                    m_pendingResumePosition = 0;
+                    logPlaybackIssue(QStringLiteral("resume at %1 ms").arg(target));
+                    m_player.setPosition(target);
+                }
             });
 
     // На Android при уходе в фон процесс может быть убит без вызова
@@ -120,11 +445,20 @@ Player::Player(QObject *parent)
     }
 
     m_network.setRedirectPolicy(QNetworkRequest::NoLessSafeRedirectPolicy);
-    cleanupMediaCache();
+
+    // Каталог создаётся синхронно (это дешёво), а обход и удаление старых
+    // файлов уходят в пул потоков, чтобы не задерживать первый кадр на Android.
+    const QString cacheDir = mediaCacheDir();
+    (void)QtConcurrent::run([cacheDir]() { cleanupMediaCacheAt(cacheDir); });
 }
 
 Player::~Player()
 {
+#ifdef Q_OS_WIN
+    m_audioOutputCheckTimer.stop();
+    delete m_audioDeviceNotifier;
+    m_audioDeviceNotifier = nullptr;
+#endif
     cancelDownload();
     endListeningSession();
     if (m_listeningStats)
@@ -139,6 +473,65 @@ void Player::setListeningStats(ListeningStats *stats)
     endListeningSession();
     m_listeningStats = stats;
 }
+
+#ifdef Q_OS_WIN
+void Player::handleDefaultAudioOutputChanged(const QString &deviceId)
+{
+    // Запоминаем, на какое устройство переключилась Windows, и запускаем
+    // проверку. Устройство ищем по id, а не через defaultAudioOutput():
+    // если Qt ещё не увидел новый эндпоинт, defaultAudioOutput() вернёт
+    // первое устройство из списка, и переключение будет потеряно.
+    m_pendingAudioOutputId = deviceId;
+    // Bluetooth/USB-эндпоинт может появляться в списке Qt с задержкой,
+    // поэтому повторяем проверку примерно 10 секунд.
+    m_audioOutputRetriesLeft = 40;
+    m_audioOutputCheckTimer.start();
+}
+
+void Player::applyDefaultAudioOutput()
+{
+    QAudioDevice target;
+    const QList<QAudioDevice> outputs = QMediaDevices::audioOutputs();
+    if (!m_pendingAudioOutputId.isEmpty()) {
+        for (const QAudioDevice &candidate : outputs) {
+            if (candidate.id() == m_pendingAudioOutputId) {
+                target = candidate;
+                break;
+            }
+        }
+    }
+
+    if (target.isNull()) {
+        // Новый эндпоинт ещё не появился в списке — повторяем проверку.
+        if (m_audioOutputRetriesLeft > 0) {
+            --m_audioOutputRetriesLeft;
+            m_audioOutputCheckTimer.start();
+            return;
+        }
+        // Устройство так и не появилось. Запасной вариант — системное
+        // устройство по умолчанию, но только если Qt действительно помечает
+        // его как default: без этой метки defaultAudioOutput() возвращает
+        // просто первое устройство в списке.
+        const QAudioDevice fallback = QMediaDevices::defaultAudioOutput();
+        if (fallback.isNull() || !fallback.isDefault())
+            return;
+        target = fallback;
+    }
+
+    m_pendingAudioOutputId.clear();
+    m_audioOutputRetriesLeft = 0;
+
+    // QAudioDevice сравнивается по идентификатору эндпоинта, поэтому лишних
+    // переключений (и щелчков в звуке) не будет.
+    if (target == m_audioOutput.device())
+        return;
+
+    // QMediaPlayer (FFmpeg-бэкенд) пересоздаёт аудиосink на новом устройстве,
+    // сохраняя позицию воспроизведения, поэтому переключать можно на лету.
+    qInfo() << "SomeSic: audio output device changed to" << target.description();
+    m_audioOutput.setDevice(target);
+}
+#endif
 
 void Player::setPlaylist(const QVector<Song> &songs)
 {
@@ -248,6 +641,7 @@ void Player::play(const QString &source, const QString &title, const QString &ar
         return;
 
     setErrorText({});
+    resetStreamRecovery();
 
     const int index = indexOfSource(source);
     if (index < 0) {
@@ -260,6 +654,7 @@ void Player::play(const QString &source, const QString &title, const QString &ar
             m_source = source;
             m_title = title;
             m_artist = artist;
+            m_cacheRetrySource.clear();
             startListeningSession(m_source, m_title, m_artist);
             emit trackChanged();
         } else if (startFresh) {
@@ -288,6 +683,7 @@ void Player::playQueuePosition(int position, bool restart)
 
     const Song &song = m_playlist.at(index);
     setErrorText({});
+    resetStreamRecovery();
     m_queuePosition = position;
     m_currentIndex = index;
 
@@ -299,6 +695,7 @@ void Player::playQueuePosition(int position, bool restart)
         m_source = song.source;
         m_title = song.title;
         m_artist = song.artist;
+        m_cacheRetrySource.clear();
     }
 
     // Принудительный restart (next/prev), смена трека или запуск
@@ -460,42 +857,6 @@ QString Player::cachedMediaPath(const QString &source)
            + QStringLiteral(".mp4");
 }
 
-void Player::cleanupMediaCache()
-{
-    QDir dir(mediaCacheDir());
-    if (!dir.exists())
-        return;
-
-    const QDateTime cutoff =
-        QDateTime::currentDateTime().addDays(-kMediaCacheMaxAgeDays);
-    QFileInfoList files = dir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot);
-    for (const QFileInfo &file : files) {
-        // Incomplete downloads left behind by a killed process are useless.
-        if (file.suffix() == QStringLiteral("part")
-            || file.lastModified() < cutoff) {
-            QFile::remove(file.absoluteFilePath());
-        }
-    }
-
-    // Keep the newest files if the cache exceeds its size budget.
-    files = dir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot);
-    qint64 total = 0;
-    for (const QFileInfo &file : files)
-        total += file.size();
-    if (total <= kMediaCacheMaxBytes)
-        return;
-
-    std::sort(files.begin(), files.end(), [](const QFileInfo &a, const QFileInfo &b) {
-        return a.lastModified() < b.lastModified();
-    });
-    for (const QFileInfo &file : files) {
-        if (total <= kMediaCacheMaxBytes)
-            break;
-        total -= file.size();
-        QFile::remove(file.absoluteFilePath());
-    }
-}
-
 void Player::setLoadingTrack(bool loading)
 {
     if (m_loadingTrack == loading)
@@ -504,10 +865,8 @@ void Player::setLoadingTrack(bool loading)
     emit loadingTrackChanged();
 }
 
-void Player::cancelDownload()
+void Player::resetDownloadState()
 {
-    ++m_downloadGeneration;
-
     if (m_downloadReply) {
         m_downloadReply->disconnect(this);
         m_downloadReply->abort();
@@ -525,16 +884,42 @@ void Player::cancelDownload()
     m_downloading = false;
     m_downloadSource.clear();
     m_downloadPath.clear();
+    m_downloadMediaUrl.clear();
     m_downloadSegments.clear();
     m_downloadMap = QUrl();
     m_downloadIndex = 0;
+}
+
+void Player::cancelDownload()
+{
+    ++m_downloadGeneration;
+    resetDownloadState();
     setLoadingTrack(false);
 }
 
 void Player::startPlayback(const QString &source, bool restart)
 {
-    if (isHlsSource(source)) {
-        const QString cached = cachedMediaPath(source);
+    logPlaybackIssue(QStringLiteral("play \"%1 - %2\" restart=%3 source=%4")
+                             .arg(m_title, m_artist)
+                             .arg(restart ? 1 : 0)
+                             .arg(source));
+
+    // Новая попытка воспроизведения: сбой этого источника ещё не обработан.
+    m_handledErrorSource.clear();
+
+    const QString refresh = refreshUrlForSource(source);
+    const QUrl sourceUrl = urlFromSource(source);
+    const bool remote = sourceUrl.scheme() == QLatin1String("http")
+            || sourceUrl.scheme() == QLatin1String("https");
+    // Сетевые треки сначала целиком скачиваются в кэш. Причина не только в
+    // перемотке: прокси на этой сети рвёт долгие соединения (в журнале —
+    // примерно через две минуты потока), поэтому поток доживает до конца
+    // только у коротких треков. Загрузка через QNetworkAccessManager идёт
+    // короткими соединениями, занимает секунды, и с диска трек доигрывает
+    // без обрывов.
+    if (isHlsSource(source) || !refresh.isEmpty() || remote) {
+        const QString cacheKey = refresh.isEmpty() ? source : refresh;
+        const QString cached = cachedMediaPath(cacheKey);
         const QFileInfo info(cached);
         if (info.exists() && info.size() > 4096) {
             // The whole track already lives in the local cache. Seeking in
@@ -564,6 +949,13 @@ void Player::startPlayback(const QString &source, bool restart)
     cancelDownload();
 
     const QUrl url = urlFromSource(source);
+    // QMediaPlayer::setSource() игнорирует источник, который уже установлен,
+    // а play() без загруженного движка ничего не делает. Если предыдущая
+    // попытка открыть этот же адрес завершилась ошибкой (например, VK
+    // вернул тот же подписанный адрес после сбоя), источник нужно сбросить,
+    // иначе повторный запуск молча не сработает.
+    if (m_player.source() == url && m_player.error() != QMediaPlayer::NoError)
+        m_player.setSource(QUrl());
     if (m_player.source() != url) {
         m_player.stop();
         m_player.setSource(url);
@@ -571,6 +963,49 @@ void Player::startPlayback(const QString &source, bool restart)
     if (restart)
         m_player.setPosition(0);
     m_player.play();
+}
+
+void Player::resetStreamRecovery()
+{
+    m_streamRecoveryAttempts = 0;
+    m_pendingResumePosition = 0;
+    m_handledErrorSource.clear();
+}
+
+void Player::recoverNetworkStream(qint64 position)
+{
+    const QString source = m_source;
+    if (source.isEmpty() || position <= 0)
+        return;
+
+    ++m_streamRecoveryAttempts;
+    m_handledErrorSource = source;
+
+    // Продолжать прерванный HTTP-поток бессмысленно: демуксер FFmpeg после
+    // ошибки мёртв, а перемотка внутри заново открытого потока снова
+    // упирается в тот же обрыв. Надёжнее один раз скачать файл целиком через
+    // QNetworkAccessManager (он ходит через системный прокси, перебирает
+    // адреса DNS и сообщает об ошибке вместо зависания) и доиграть трек с
+    // диска — уже без участия сети.
+    logPlaybackIssue(
+            QStringLiteral("recovering \"%1 - %2\" from %3 ms (attempt %4, cache)")
+                    .arg(m_title, m_artist)
+                    .arg(position)
+                    .arg(m_streamRecoveryAttempts));
+
+    // Перезапуск внутри обработчика errorOccurred нельзя: QMediaPlayer
+    // разрушает движок, из сигнала которого мы пришли.
+    QTimer::singleShot(0, this, [this, source, position]() {
+        if (source != m_source)
+            return;
+
+        m_player.stop();
+        m_player.setSource(QUrl());
+        // Позиция применяется, когда новый источник откроется
+        // (см. обработчик mediaStatusChanged).
+        m_pendingResumePosition = position;
+        ensureLocalMedia(source);
+    });
 }
 
 void Player::ensureLocalMedia(const QString &source)
@@ -582,8 +1017,10 @@ void Player::ensureLocalMedia(const QString &source)
         return;
 
     cancelDownload();
+    m_handledErrorSource.clear();
 
-    const QString path = cachedMediaPath(source);
+    const QString refresh = refreshUrlForSource(source);
+    const QString path = cachedMediaPath(refresh.isEmpty() ? source : refresh);
     const QFileInfo info(path);
     if (info.exists() && info.size() > 4096) {
         applyLocalMedia(source, path);
@@ -594,7 +1031,10 @@ void Player::ensureLocalMedia(const QString &source)
     m_downloadPath = path;
     m_downloading = true;
     setLoadingTrack(true);
-    fetchHlsPlaylist(source, source, 0);
+    // Для SoundCloud начинаем со стабильного locator: он отвечает JSON с
+    // подписанной ссылкой, срок жизни которой — всего несколько минут.
+    // Поэтому ссылку получаем здесь, прямо перед загрузкой трека.
+    fetchHlsPlaylist(source, refresh.isEmpty() ? source : refresh, 0);
 }
 
 void Player::fetchHlsPlaylist(const QString &source, const QString &playlistUrl, int depth)
@@ -622,8 +1062,46 @@ void Player::fetchHlsPlaylist(const QString &source, const QString &playlistUrl,
             return;
         }
 
-        const QString text = QString::fromUtf8(reply->readAll());
+        const QByteArray body = reply->readAll();
+        const QString contentType =
+            reply->header(QNetworkRequest::ContentTypeHeader).toString().toLower();
+        if (contentType.startsWith(QStringLiteral("audio/"))
+            && !contentType.contains(QStringLiteral("mpegurl"))) {
+            // Прогрессивный поток (MP3/OGG, в том числе треки VK): сохраняем
+            // его в кэш целиком. С диска воспроизведение не оборвётся сетевой
+            // ошибкой, а перемотка работает мгновенно.
+            saveDirectMedia(source, body);
+            return;
+        }
+
+        const QString text = QString::fromUtf8(body).trimmed();
         if (!text.contains(QStringLiteral("#EXTM3U"))) {
+            // SoundCloud transcoding locators answer with JSON {"url": ...},
+            // where the signed media URL lives only a few minutes. Resolve it
+            // now, immediately before the track is downloaded.
+            if (depth < 2) {
+                const QJsonDocument doc = QJsonDocument::fromJson(text.toUtf8());
+                QString mediaUrl;
+                if (doc.isObject())
+                    mediaUrl = doc.object().value(QStringLiteral("url")).toString();
+                if (mediaUrl.isEmpty() && text.startsWith(QStringLiteral("http"),
+                                                          Qt::CaseInsensitive))
+                    mediaUrl = text.section(QLatin1Char('\n'), 0, 0).trimmed();
+                if (!mediaUrl.isEmpty()) {
+                    m_downloadMediaUrl = mediaUrl;
+                    fetchHlsPlaylist(source, mediaUrl, depth + 1);
+                    return;
+                }
+            }
+            // Не плейлист и не ссылка: некоторые CDN отдают сам медиафайл с
+            // невнятным Content-Type (application/octet-stream). Если ответ не
+            // похож на текст, сохраняем его как медиа и играем с диска.
+            if (body.size() > 4096 && !contentType.startsWith(QStringLiteral("text/"))
+                && !text.startsWith(QLatin1Char('{'))
+                && !text.startsWith(QLatin1Char('['))) {
+                saveDirectMedia(source, body);
+                return;
+            }
             qWarning() << "SomeSic: HLS playlist is not an m3u8:" << reply->url().toString();
             failLocalMedia(source);
             return;
@@ -755,12 +1233,7 @@ void Player::downloadNextSegment()
         }
 
         m_downloadPartPath.clear();
-        m_downloading = false;
-        m_downloadSource.clear();
-        m_downloadPath.clear();
-        m_downloadSegments.clear();
-        m_downloadMap = QUrl();
-        m_downloadIndex = 0;
+        resetDownloadState();
         setLoadingTrack(false);
         applyLocalMedia(source, path);
         return;
@@ -807,38 +1280,87 @@ void Player::applyLocalMedia(const QString &source, const QString &path)
     if (source != m_source || path.isEmpty())
         return;
 
+    m_handledErrorSource.clear();
     const QUrl local = QUrl::fromLocalFile(path);
     if (m_player.source() != local)
         m_player.setSource(local);
     m_player.play();
 }
 
+void Player::saveDirectMedia(const QString &source, const QByteArray &data)
+{
+    if (data.size() <= 4096) {
+        qWarning() << "SomeSic: progressive stream is empty or too small:"
+                   << source << data.size();
+        failLocalMedia(source);
+        return;
+    }
+
+    const QString partPath = m_downloadPath + QStringLiteral(".part");
+    QFile part(partPath);
+    if (!part.open(QIODevice::WriteOnly | QIODevice::Truncate)
+        || part.write(data) != data.size()) {
+        qWarning() << "SomeSic: cannot write media cache file:" << partPath
+                   << part.errorString();
+        part.close();
+        QFile::remove(partPath);
+        failLocalMedia(source);
+        return;
+    }
+    part.close();
+
+    const QString path = m_downloadPath;
+    if (QFile::exists(path) && !QFile::remove(path)) {
+        QFile::remove(partPath);
+        failLocalMedia(source);
+        return;
+    }
+    if (!QFile::rename(partPath, path)) {
+        QFile::remove(partPath);
+        failLocalMedia(source);
+        return;
+    }
+
+    logPlaybackIssue(QStringLiteral("cached %1 bytes: %2").arg(data.size()).arg(source));
+    resetDownloadState();
+    setLoadingTrack(false);
+    applyLocalMedia(source, path);
+}
+
 void Player::failLocalMedia(const QString &source)
 {
-    qWarning() << "SomeSic: HLS cache failed, falling back to online stream:" << source;
-    if (m_downloading) {
-        if (m_downloadFile.isOpen())
-            m_downloadFile.close();
-        if (!m_downloadPartPath.isEmpty()) {
-            QFile::remove(m_downloadPartPath);
-            m_downloadPartPath.clear();
-        }
+    qWarning() << "SomeSic: media cache failed, falling back to online stream:" << source;
+    // The freshest signed media URL (if we managed to resolve one) must
+    // survive the download-state reset below.
+    const QString remote = m_downloadMediaUrl;
+    // Прямой адрес (например, MP3 от VK) можно попробовать играть онлайн;
+    // для SoundCloud-locator без разрешённой ссылки это бессмысленно.
+    const bool canStreamSource =
+            isHlsSource(source) || refreshUrlForSource(source).isEmpty();
 
-        m_downloading = false;
-        m_downloadSource.clear();
-        m_downloadPath.clear();
-        m_downloadSegments.clear();
-        m_downloadMap = QUrl();
-        m_downloadIndex = 0;
-    }
+    resetDownloadState();
     setLoadingTrack(false);
 
-    // Fallback: let QMediaPlayer play the online HLS stream. Sequential
-    // playback works; only seeking is limited on this path.
+    // Fallback: let QMediaPlayer play the online stream. Sequential playback
+    // works; only seeking is limited on this path.
     if (!source.isEmpty() && source == m_source) {
-        m_player.setSource(QUrl(source));
-        m_player.play();
+        const QString fallback =
+            !remote.isEmpty() ? remote
+                              : (canStreamSource ? source : QString());
+        if (!fallback.isEmpty()) {
+            m_player.setSource(QUrl(fallback));
+            m_player.play();
+            return;
+        }
     }
+
+    setErrorText(tr("Не удалось загрузить трек. "
+                    "Проверьте подключение к интернету и повторите попытку."));
+    // Подписанная ссылка VK могла истечь: у сетевого источника есть шанс
+    // получить свежую (см. VkClient::refreshTrackUrl).
+    logPlaybackIssue(QStringLiteral("media cache failed: %1").arg(source));
+    if (!source.isEmpty())
+        emit playbackFailed(source);
 }
 
 int Player::indexOfSource(const QString &source) const
@@ -848,6 +1370,18 @@ int Player::indexOfSource(const QString &source) const
             return i;
     }
     return -1;
+}
+
+QString Player::refreshUrlForSource(const QString &source) const
+{
+    if (source.isEmpty())
+        return {};
+
+    for (const Song &song : m_playlist) {
+        if (song.source == source)
+            return song.refreshSource;
+    }
+    return {};
 }
 
 void Player::setErrorText(const QString &text)
@@ -882,9 +1416,14 @@ void Player::flushListeningTime()
     if (m_clockRunning)
         m_sessionMilliseconds += m_playClock.restart();
 
-    if (m_listeningStats && m_sessionActive && !m_sessionSource.isEmpty()
-        && m_sessionMilliseconds > 0) {
-        m_listeningStats->addListeningTime(m_sessionSource, m_sessionMilliseconds);
+    // Qualify first so the same flush can persist accumulated time.
+    maybeQualifySession();
+
+    // Persist listening time only for sessions that qualified (Last.fm rule).
+    if (m_listeningStats && m_sessionActive && m_sessionCounted
+        && !m_sessionSource.isEmpty() && m_sessionMilliseconds > 0) {
+        m_listeningStats->addListeningTime(m_sessionSource, m_sessionMilliseconds,
+                                           m_sessionRefreshSource);
         m_sessionMilliseconds = 0;
     }
 }
@@ -897,12 +1436,47 @@ void Player::startListeningSession(const QString &source, const QString &title,
 
     m_sessionActive = !source.isEmpty();
     m_sessionSource = source;
+    m_sessionRefreshSource = source.isEmpty() ? QString()
+                                              : refreshUrlForSource(source);
+    m_sessionTitle = title;
+    m_sessionArtist = artist;
     m_sessionMilliseconds = 0;
+    m_sessionCounted = false;
 
-    if (m_listeningStats && m_sessionActive)
-        m_listeningStats->recordPlay(source, title, artist);
+    // Play count is recorded later, once the Last.fm rule is met (half duration or 4 min).
 }
 
+
+void Player::maybeQualifySession()
+{
+    if (!m_sessionActive || m_sessionCounted || !m_listeningStats)
+        return;
+    if (m_sessionSource.isEmpty())
+        return;
+
+    const qint64 duration = m_player.duration();
+    // Last.fm rule: only tracks longer than 30 seconds are eligible.
+    if (duration <= 30000)
+        return;
+
+    qint64 listened = m_sessionMilliseconds;
+    if (m_clockRunning)
+        listened += m_playClock.elapsed();
+
+    // Last.fm rule: count as listened after half the duration or 4 minutes,
+    // whichever comes first.
+    const qint64 halfDuration = duration / 2;
+    const qint64 fourMinutes = 4LL * 60 * 1000;
+    const qint64 threshold = std::min(halfDuration, fourMinutes);
+    if (listened < threshold)
+        return;
+
+    m_sessionCounted = true;
+    m_listeningStats->recordPlay(m_sessionSource, m_sessionTitle, m_sessionArtist,
+                                 m_sessionRefreshSource);
+    // Persist accumulated listening time now that the session is qualified.
+    flushListeningTime();
+}
 void Player::endListeningSession()
 {
     stopListeningClock();
@@ -910,5 +1484,9 @@ void Player::endListeningSession()
 
     m_sessionActive = false;
     m_sessionSource.clear();
+    m_sessionRefreshSource.clear();
+    m_sessionTitle.clear();
+    m_sessionArtist.clear();
     m_sessionMilliseconds = 0;
+    m_sessionCounted = false;
 }

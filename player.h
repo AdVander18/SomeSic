@@ -17,6 +17,9 @@
 
 class ListeningStats;
 class QNetworkReply;
+#ifdef Q_OS_WIN
+class PlayerAudioDeviceNotifier;
+#endif
 
 class Player : public QObject
 {
@@ -83,8 +86,17 @@ signals:
     void errorTextChanged();
     void shuffleEnabledChanged();
     void upcomingSongsChanged();
+    // Плеер не смог открыть трек с этим источником. Удалённые каталоги
+    // (VK) используют подписанные ссылки с ограниченным сроком жизни,
+    // поэтому владелец источника может получить свежий адрес и повторить
+    // запуск (см. подключение в main.cpp).
+    void playbackFailed(const QString &source);
 
 private:
+#ifdef Q_OS_WIN
+    friend class PlayerAudioDeviceNotifier;
+#endif
+
     void playIndex(int index, bool restart);
     void playQueuePosition(int position, bool restart);
 
@@ -100,14 +112,37 @@ private:
     void downloadNextSegment();
     void applyLocalMedia(const QString &source, const QString &path);
     void failLocalMedia(const QString &source);
+    // Сохраняет целиком полученный прогрессивный поток (MP3 и т.п.) в кэш.
+    void saveDirectMedia(const QString &source, const QByteArray &data);
     void cancelDownload();
+    // Сбрасывает всё состояние HLS-загрузки (ответ, .part-файл, сегменты).
+    void resetDownloadState();
     void setLoadingTrack(bool loading);
     static bool isHlsSource(const QString &source);
+    // Восстановление после обрыва сетевого потока посреди трека: открывает
+    // источник заново (или скачивает его в кэш, если поток рвётся повторно)
+    // и продолжает с указанной позиции.
+    void recoverNetworkStream(qint64 position);
+    // Новая попытка воспроизведения с чистого листа: счётчик восстановлений
+    // и отложенная позиция больше не нужны.
+    void resetStreamRecovery();
+    // Стабильный locator SoundCloud для текущего трека (пусто для локальных
+    // файлов): по нему перед воспроизведением запрашивается свежая
+    // подписанная ссылка, потому что ссылки CDN живут несколько минут.
+    QString refreshUrlForSource(const QString &source) const;
     QString mediaCacheDir();
     QString cachedMediaPath(const QString &source);
-    void cleanupMediaCache();
 
     void rebuildQueue(bool anchorCurrent = false);
+
+#ifdef Q_OS_WIN
+    // Windows: при подключении/отключении устройства воспроизведения
+    // (наушники, колонка, Bluetooth-гарнитура) звук должен, как в обычных
+    // приложениях, переезжать на системное устройство по умолчанию.
+    // QAudioOutput фиксирует устройство при создании, поэтому переключаем сами.
+    void handleDefaultAudioOutputChanged(const QString &deviceId);
+    void applyDefaultAudioOutput();
+#endif
 
     int indexOfSource(const QString &source) const;
     void setErrorText(const QString &text);
@@ -117,9 +152,23 @@ private:
                                const QString &artist);
     void endListeningSession();
     void stopListeningClock();
+    void maybeQualifySession();
 
     QAudioOutput m_audioOutput;
     QMediaPlayer m_player;
+#ifdef Q_OS_WIN
+    // Слушает системные уведомления WASAPI о смене устройства вывода
+    // по умолчанию (подключение наушников, Bluetooth и т.п.).
+    PlayerAudioDeviceNotifier *m_audioDeviceNotifier = nullptr;
+    // Отложенная проверка: Qt обновляет свой кэш устройств с дебаунсом,
+    // поэтому применять новое устройство нужно чуть позже уведомления.
+    QTimer m_audioOutputCheckTimer;
+    // Идентификатор эндпоинта из уведомления WASAPI. По нему устройство
+    // ищется в списке Qt: у Bluetooth/USB эндпоинт может появляться в списке
+    // с задержкой в несколько секунд после смены устройства по умолчанию.
+    QString m_pendingAudioOutputId;
+    int m_audioOutputRetriesLeft = 0;
+#endif
     QString m_title;
     QString m_artist;
     QString m_source;
@@ -132,6 +181,9 @@ private:
     QString m_downloadSource;
     QString m_downloadPath;
     QString m_downloadPartPath;
+    // Свежий подписанный media URL, полученный из JSON-ответа SoundCloud
+    // (используется как онлайн-фолбэк, если скачать HLS не удалось).
+    QString m_downloadMediaUrl;
     QVector<QUrl> m_downloadSegments;
     QUrl m_downloadMap;
     int m_downloadIndex = 0;
@@ -139,6 +191,15 @@ private:
     bool m_downloading = false;
     bool m_loadingTrack = false;
     QString m_cacheDir;
+    // Защита от бесконечного цикла перекачки при повреждённом кэше.
+    QString m_cacheRetrySource;
+    // Сколько раз текущий трек уже восстанавливали после обрыва сети,
+    // и позиция, на которую нужно вернуться после повторного открытия.
+    int m_streamRecoveryAttempts = 0;
+    qint64 m_pendingResumePosition = 0;
+    // Источник, для которого текущий сбой уже обработан: демуксер повторяет
+    // одну и ту же ошибку на каждом шаге, пока не доиграет буфер.
+    QString m_handledErrorSource;
 
     QVector<Song> m_playlist;
     QVector<int> m_playQueue;
@@ -150,7 +211,14 @@ private:
     QElapsedTimer m_playClock;
     QTimer m_flushTimer;
     QString m_sessionSource;
+    // Стабильный locator SoundCloud текущей сессии: по нему статистика
+    // узнаёт id трека, даже если ссылка на медиа подписана и меняется.
+    QString m_sessionRefreshSource;
+    QString m_sessionTitle;
+    QString m_sessionArtist;
     qint64 m_sessionMilliseconds = 0;
     bool m_clockRunning = false;
     bool m_sessionActive = false;
+    // Count a play only after Last.fm rule: half the duration or 4 minutes, whichever comes first.
+    bool m_sessionCounted = false;
 };

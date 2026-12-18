@@ -9,15 +9,16 @@ int SongModel::rowCount(const QModelIndex &parent) const
 {
     if (parent.isValid())
         return 0;
-    return m_songs.size();
+    return m_rows.size();
 }
 
 QVariant SongModel::data(const QModelIndex &index, int role) const
 {
-    if (!index.isValid() || index.row() < 0 || index.row() >= m_songs.size())
+    if (!index.isValid() || index.row() < 0 || index.row() >= m_rows.size())
         return {};
 
-    const Song &song = m_songs.at(index.row());
+    // Строка представления -> индекс песни в полном списке.
+    const Song &song = m_songs.at(m_rows.at(index.row()));
     switch (role) {
     case TitleRole:
         return song.title;
@@ -25,8 +26,12 @@ QVariant SongModel::data(const QModelIndex &index, int role) const
         return song.artist;
     case SourceRole:
         return song.source;
-    case MatchedRole:
-        return index.row() < m_matched.size() ? m_matched.at(index.row()) : false;
+    case RefreshSourceRole:
+        return song.refreshSource;
+    case DownloadSourceRole:
+        return song.downloadSource;
+    case DownloadKeyRole:
+        return song.downloadKey;
     default:
         return {};
     }
@@ -38,28 +43,29 @@ QHash<int, QByteArray> SongModel::roleNames() const
         { TitleRole, "title" },
         { ArtistRole, "artist" },
         { SourceRole, "source" },
-        { MatchedRole, "matched" }
+        { RefreshSourceRole, "refreshSource" },
+        { DownloadSourceRole, "downloadSource" },
+        { DownloadKeyRole, "downloadKey" }
     };
 }
 
-void SongModel::recomputeMatches()
+void SongModel::rebuildFilter()
 {
-    m_matched.resize(m_songs.size());
-    m_matchCount = 0;
+    m_rows.clear();
+    m_rows.reserve(m_songs.size());
 
     const QString needle = m_searchText.trimmed();
-    if (needle.isEmpty()) {
-        m_matched.fill(false);
-        return;
-    }
-
     for (int i = 0; i < m_songs.size(); ++i) {
-        const Song &s = m_songs.at(i);
-        const bool match = s.title.contains(needle, Qt::CaseInsensitive)
-                           || s.artist.contains(needle, Qt::CaseInsensitive);
-        m_matched[i] = match;
-        if (match)
-            ++m_matchCount;
+        if (needle.isEmpty()) {
+            m_rows.append(i);
+            continue;
+        }
+
+        const Song &song = m_songs.at(i);
+        if (song.title.contains(needle, Qt::CaseInsensitive)
+            || song.artist.contains(needle, Qt::CaseInsensitive)) {
+            m_rows.append(i);
+        }
     }
 }
 
@@ -67,17 +73,67 @@ void SongModel::setSongs(QVector<Song> songs)
 {
     beginResetModel();
     m_songs = std::move(songs);
-    recomputeMatches();
+    rebuildFilter();
     endResetModel();
+    emit totalCountChanged();
+}
+
+void SongModel::appendSongs(const QVector<Song> &songs)
+{
+    if (songs.isEmpty())
+        return;
+
+    if (hasQuery()) {
+        // Фильтр активен — проще пересобрать строки целиком.
+        beginResetModel();
+        m_songs += songs;
+        rebuildFilter();
+        endResetModel();
+        emit totalCountChanged();
+        return;
+    }
+
+    const int first = m_songs.size();
+    beginInsertRows(QModelIndex(), first, first + songs.size() - 1);
+    m_songs += songs;
+    rebuildFilter();
+    endInsertRows();
+    emit totalCountChanged();
 }
 
 void SongModel::clear()
 {
     beginResetModel();
     m_songs.clear();
-    m_matched.clear();
-    m_matchCount = 0;
+    m_rows.clear();
     endResetModel();
+    emit totalCountChanged();
+}
+
+bool SongModel::replaceSource(const QString &oldSource, const Song &song)
+{
+    if (oldSource.isEmpty() || song.source.isEmpty())
+        return false;
+
+    for (int i = 0; i < m_songs.size(); ++i) {
+        if (m_songs.at(i).source != oldSource)
+            continue;
+
+        // Позиция в полном списке остаётся прежней, поэтому меняется только
+        // содержимое строки. Обновляем все строки представления, которые
+        // ссылаются на этот индекс (фильтр может показывать одну и ту же
+        // песню не более одного раза, но проверка дешёвая).
+        m_songs[i] = song;
+        for (int row = 0; row < m_rows.size(); ++row) {
+            if (m_rows.at(row) != i)
+                continue;
+            const QModelIndex modelIndex = index(row, 0);
+            emit dataChanged(modelIndex, modelIndex,
+                             {SourceRole, DownloadSourceRole});
+        }
+        return true;
+    }
+    return false;
 }
 
 void SongModel::setSearchText(const QString &text)
@@ -86,10 +142,12 @@ void SongModel::setSearchText(const QString &text)
         return;
 
     m_searchText = text;
-    recomputeMatches();
-    emit searchTextChanged();
 
-    // Обновляем только роль MatchedRole, не трогая остальные данные.
-    if (!m_songs.isEmpty())
-        emit dataChanged(index(0), index(m_songs.size() - 1), { MatchedRole });
+    // Фильтр меняет число строк, поэтому представление пересобирается
+    // целиком: в списке остаются только подходящие песни.
+    beginResetModel();
+    rebuildFilter();
+    endResetModel();
+
+    emit searchTextChanged();
 }

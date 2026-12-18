@@ -7,15 +7,19 @@
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QUrl>
 
 #include <algorithm>
 #include <limits>
 
 namespace {
 
-constexpr int kStorageVersion = 1;
+// v2: у каждого трека явно хранится тип источника (SoundCloud/локальный),
+// а SoundCloud-треки ключуются по стабильному id, а не по подписанной ссылке.
+constexpr int kStorageVersion = 2;
 // Небольшая задержка перед записью: несколько изменений подряд
 // (например, переключение трека) сохраняются одной операцией.
 constexpr int kSaveDelayMs = 10000;
@@ -73,61 +77,157 @@ QString ListeningStats::storageFilePath()
     return dir + QStringLiteral("/listening_stats.json");
 }
 
+QString ListeningStats::extractSoundCloudTrackId(const QString &url)
+{
+    if (url.isEmpty())
+        return {};
+
+    // Вид транскодинга: .../media/soundcloud:tracks:123456/...
+    static const QRegularExpression urnPattern(
+        QStringLiteral("soundcloud:tracks:(\\d+)"));
+    QRegularExpressionMatch match = urnPattern.match(url);
+    if (match.hasMatch())
+        return match.captured(1);
+
+    // Вид API-локатора: .../tracks/123456/stream?client_id=...
+    static const QRegularExpression pathPattern(
+        QStringLiteral("/tracks/(\\d+)(?:[/?#]|$)"));
+    match = pathPattern.match(url);
+    if (match.hasMatch())
+        return match.captured(1);
+
+    return {};
+}
+
+QString ListeningStats::trackKey(const QString &source,
+                                 const QString &refreshSource)
+{
+    // refreshSource — стабильный локатор SoundCloud (/media/... или
+    // /tracks/{id}/stream), поэтому id сначала ищем в нём.
+    const QString id = extractSoundCloudTrackId(refreshSource);
+    if (!id.isEmpty())
+        return QStringLiteral("soundcloud:") + id;
+
+    const QString sourceId = extractSoundCloudTrackId(source);
+    if (!sourceId.isEmpty())
+        return QStringLiteral("soundcloud:") + sourceId;
+
+    const bool remote = source.startsWith(QStringLiteral("http://"), Qt::CaseInsensitive)
+                        || source.startsWith(QStringLiteral("https://"), Qt::CaseInsensitive);
+    if (remote || !refreshSource.trimmed().isEmpty()) {
+        // Сетевой трек без распознаваемого id: убираем изменчивые query
+        // (подпись/токен), чтобы хотя бы один и тот же поток не считался
+        // новым треком при каждом запуске.
+        QUrl url(source);
+        if (url.isValid() && !url.scheme().isEmpty())
+            url = url.adjusted(QUrl::RemoveQuery | QUrl::RemoveFragment);
+
+        // Прямые MP3-ссылки VK не должны попадать в статистику SoundCloud:
+        // выделяем их отдельным префиксом. Отдельной VK-статистики нет.
+        const QString host = url.host().toLower();
+        if (host.endsWith(QStringLiteral("vk.com"))
+            || host.endsWith(QStringLiteral("vk.ru"))
+            || host.endsWith(QStringLiteral("userapi.com"))
+            || host.endsWith(QStringLiteral("mycdn.me"))) {
+            return QStringLiteral("vk-url:") + url.toString();
+        }
+
+        return QStringLiteral("soundcloud-url:") + url.toString();
+    }
+
+    return source;
+}
+
+bool ListeningStats::isSoundCloudKey(const QString &key)
+{
+    return key.startsWith(QStringLiteral("soundcloud:"))
+           || key.startsWith(QStringLiteral("soundcloud-url:"));
+}
+
 void ListeningStats::load()
 {
     m_years.clear();
     m_installDate = {};
 
     const QString path = storageFilePath();
-    if (!path.isEmpty()) {
-        QFile file(path);
-        if (file.open(QIODevice::ReadOnly)) {
-            const QJsonDocument document = QJsonDocument::fromJson(file.readAll());
-            if (document.isObject()) {
-                const QJsonObject root = document.object();
-                if (root.value(QStringLiteral("version")).toInt() == kStorageVersion) {
-                    m_installDate = QDate::fromString(
-                        root.value(QStringLiteral("installDate")).toString(),
-                        Qt::ISODate);
+    if (path.isEmpty())
+        return;
 
-                    const QJsonObject years =
-                        root.value(QStringLiteral("years")).toObject();
-                    for (auto yearIt = years.begin(); yearIt != years.end();
-                         ++yearIt) {
-                        bool ok = false;
-                        const int year = yearIt.key().toInt(&ok);
-                        if (!ok || year < 1970 || year > 9999)
-                            continue;
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return;
 
-                        const QJsonObject songsObject = yearIt.value().toObject();
-                        QHash<QString, SongStat> songs;
-                        songs.reserve(songsObject.size());
-                        for (auto songIt = songsObject.begin();
-                             songIt != songsObject.end(); ++songIt) {
-                            const QString source = songIt.key();
-                            if (source.isEmpty())
-                                continue;
+    const QJsonDocument document = QJsonDocument::fromJson(file.readAll());
+    if (!document.isObject())
+        return;
 
-                            const QJsonObject object = songIt.value().toObject();
-                            SongStat stat;
-                            stat.title = object.value(QStringLiteral("title")).toString();
-                            stat.artist = object.value(QStringLiteral("artist")).toString();
-                            stat.plays = qMax<qint64>(
-                                0, qint64(object.value(QStringLiteral("plays")).toDouble(0)));
-                            stat.milliseconds = qMax<qint64>(
-                                0, qint64(object.value(QStringLiteral("milliseconds")).toDouble(0)));
+    const QJsonObject root = document.object();
+    const int version = root.value(QStringLiteral("version")).toInt();
+    if (version < 1 || version > kStorageVersion)
+        return;
 
-                            if (stat.plays == 0 && stat.milliseconds == 0)
-                                continue;
-                            songs.insert(source, stat);
-                        }
+    m_installDate = QDate::fromString(
+        root.value(QStringLiteral("installDate")).toString(), Qt::ISODate);
 
-                        if (!songs.isEmpty())
-                            m_years.insert(year, songs);
-                    }
-                }
+    const QJsonObject years = root.value(QStringLiteral("years")).toObject();
+    for (auto yearIt = years.begin(); yearIt != years.end(); ++yearIt) {
+        bool ok = false;
+        const int year = yearIt.key().toInt(&ok);
+        if (!ok || year < 1970 || year > 9999)
+            continue;
+
+        const QJsonObject songsObject = yearIt.value().toObject();
+        QHash<QString, SongStat> songs;
+        songs.reserve(songsObject.size());
+        for (auto songIt = songsObject.begin(); songIt != songsObject.end();
+             ++songIt) {
+            const QString storedKey = songIt.key();
+            if (storedKey.isEmpty())
+                continue;
+
+            const QJsonObject object = songIt.value().toObject();
+            SongStat stat;
+            stat.title = object.value(QStringLiteral("title")).toString();
+            stat.artist = object.value(QStringLiteral("artist")).toString();
+            stat.plays = qMax<qint64>(
+                0, qint64(object.value(QStringLiteral("plays")).toDouble(0)));
+            stat.milliseconds = qMax<qint64>(
+                0, qint64(object.value(QStringLiteral("milliseconds")).toDouble(0)));
+
+            if (stat.plays == 0 && stat.milliseconds == 0)
+                continue;
+
+            // Данные v1 хранили ключом сырую ссылку. Приводим её к
+            // стабильному ключу, чтобы старые записи SoundCloud тоже
+            // группировались по треку.
+            QString key = storedKey;
+            if (version >= 2) {
+                const QJsonValue soundCloudValue =
+                    object.value(QStringLiteral("soundcloud"));
+                stat.soundCloud = soundCloudValue.isBool()
+                                      ? soundCloudValue.toBool()
+                                      : isSoundCloudKey(key);
+            } else {
+                key = trackKey(storedKey);
+                stat.soundCloud = isSoundCloudKey(key);
+            }
+
+            auto existing = songs.find(key);
+            if (existing != songs.end()) {
+                existing->plays += stat.plays;
+                existing->milliseconds += stat.milliseconds;
+                existing->soundCloud = existing->soundCloud || stat.soundCloud;
+                if (existing->title.isEmpty())
+                    existing->title = stat.title;
+                if (existing->artist.isEmpty())
+                    existing->artist = stat.artist;
+            } else {
+                songs.insert(key, stat);
             }
         }
+
+        if (!songs.isEmpty())
+            m_years.insert(year, songs);
     }
 
     if (!m_installDate.isValid()) {
@@ -149,13 +249,16 @@ void ListeningStats::load()
 }
 
 void ListeningStats::recordPlay(const QString &source, const QString &title,
-                                const QString &artist)
+                                const QString &artist,
+                                const QString &refreshSource)
 {
     if (source.isEmpty())
         return;
 
+    const QString key = trackKey(source, refreshSource);
     const int year = QDate::currentDate().year();
-    SongStat &stat = m_years[year][source];
+    SongStat &stat = m_years[year][key];
+    stat.soundCloud = isSoundCloudKey(key);
     ++stat.plays;
 
     if (!title.trimmed().isEmpty())
@@ -166,13 +269,17 @@ void ListeningStats::recordPlay(const QString &source, const QString &title,
     markDirty();
 }
 
-void ListeningStats::addListeningTime(const QString &source, qint64 milliseconds)
+void ListeningStats::addListeningTime(const QString &source, qint64 milliseconds,
+                                      const QString &refreshSource)
 {
     if (source.isEmpty() || milliseconds <= 0)
         return;
 
+    const QString key = trackKey(source, refreshSource);
     const int year = QDate::currentDate().year();
-    m_years[year][source].milliseconds += milliseconds;
+    SongStat &stat = m_years[year][key];
+    stat.soundCloud = isSoundCloudKey(key);
+    stat.milliseconds += milliseconds;
     markDirty();
 }
 
@@ -183,6 +290,9 @@ void ListeningStats::markDirty()
     // воспроизведении запись могла бы откладываться бесконечно.
     if (!m_saveTimer.isActive())
         m_saveTimer.start();
+    // Открытые экраны статистики пересчитывают данные только по сигналу,
+    // поэтому обновляем их по факту изменения (не чаще раза в минуту).
+    emit changed();
 }
 
 void ListeningStats::saveNow()
@@ -210,6 +320,7 @@ void ListeningStats::saveNow()
             object.insert(QStringLiteral("artist"), stat.artist);
             object.insert(QStringLiteral("plays"), double(stat.plays));
             object.insert(QStringLiteral("milliseconds"), double(stat.milliseconds));
+            object.insert(QStringLiteral("soundcloud"), stat.soundCloud);
             songsObject.insert(songIt.key(), object);
         }
         yearsObject.insert(QString::number(yearIt.key()), songsObject);
@@ -251,10 +362,9 @@ QVariantList ListeningStats::availableYears() const
     return result;
 }
 
-QVariantMap ListeningStats::yearStatistics(int year) const
+QVariantMap ListeningStats::summarize(const QVector<const SongStat *> &songs,
+                                      int year) const
 {
-    QVariantMap result;
-
     const QString unknownArtist = tr("Неизвестный исполнитель");
     const QString unknownTitle = tr("Неизвестная песня");
 
@@ -265,47 +375,56 @@ QVariantMap ListeningStats::yearStatistics(int year) const
     };
 
     QHash<QString, ArtistAggregate> artists;
-    QVector<const SongStat *> orderedSongs;
+    artists.reserve(songs.size());
 
     qint64 totalPlays = 0;
     qint64 totalMilliseconds = 0;
+
+    qint64 soundCloudPlays = 0;
+    qint64 soundCloudMilliseconds = 0;
+    qint64 soundCloudSongs = 0;
+    qint64 localPlays = 0;
+    qint64 localMilliseconds = 0;
+    qint64 localSongs = 0;
 
     QString topSongTitle;
     QString topSongArtist;
     qint64 topSongPlays = 0;
     qint64 topSongMilliseconds = 0;
 
-    const auto yearIt = m_years.constFind(year);
-    if (yearIt != m_years.constEnd()) {
-        const auto &songs = yearIt.value();
-        artists.reserve(songs.size());
-        orderedSongs.reserve(songs.size());
+    for (const SongStat *stat : songs) {
+        totalPlays += stat->plays;
+        totalMilliseconds += stat->milliseconds;
 
-        for (auto it = songs.constBegin(); it != songs.constEnd(); ++it) {
-            const SongStat &stat = it.value();
+        if (stat->soundCloud) {
+            soundCloudPlays += stat->plays;
+            soundCloudMilliseconds += stat->milliseconds;
+            ++soundCloudSongs;
+        } else {
+            localPlays += stat->plays;
+            localMilliseconds += stat->milliseconds;
+            ++localSongs;
+        }
 
-            totalPlays += stat.plays;
-            totalMilliseconds += stat.milliseconds;
+        const QString artist = normalizedArtist(stat->artist, unknownArtist);
+        ArtistAggregate &aggregate = artists[artist];
+        aggregate.plays += stat->plays;
+        aggregate.milliseconds += stat->milliseconds;
 
-            const QString artist = normalizedArtist(stat.artist, unknownArtist);
-            ArtistAggregate &aggregate = artists[artist];
-            aggregate.plays += stat.plays;
-            aggregate.milliseconds += stat.milliseconds;
+        if (stat->plays == 0)
+            continue;
 
-            orderedSongs.append(&stat);
-
-            const QString title = normalizedTitle(stat.title, unknownTitle);
-            if (topSongTitle.isEmpty() || stat.plays > topSongPlays
-                || (stat.plays == topSongPlays
-                    && stat.milliseconds > topSongMilliseconds)
-                || (stat.plays == topSongPlays
-                    && stat.milliseconds == topSongMilliseconds
-                    && QString::localeAwareCompare(title, topSongTitle) < 0)) {
-                topSongTitle = title;
-                topSongArtist = artist;
-                topSongPlays = stat.plays;
-                topSongMilliseconds = stat.milliseconds;
-            }
+        const QString title = normalizedTitle(stat->title, unknownTitle);
+        if (topSongTitle.isEmpty() || stat->plays > topSongPlays
+            || (stat->plays == topSongPlays
+                && stat->milliseconds > topSongMilliseconds)
+            || (stat->plays == topSongPlays
+                && stat->milliseconds == topSongMilliseconds
+                && QString::localeAwareCompare(title, topSongTitle) < 0)) {
+            topSongTitle = title;
+            topSongArtist = artist;
+            topSongPlays = stat->plays;
+            topSongMilliseconds = stat->milliseconds;
         }
     }
 
@@ -328,33 +447,32 @@ QVariantMap ListeningStats::yearStatistics(int year) const
 
     // Для «любимых» значений без прослушиваний лучше показать пустоту,
     // чем название случайной песни с нулём.
-    if (topSongPlays == 0) {
-        topSongTitle.clear();
-        topSongArtist.clear();
-        topSongMilliseconds = 0;
-    }
     if (topArtistPlays == 0)
         topArtist.clear();
 
-    // Топ-5 песен года. partial_sort дешевле полной сортировки, если в
-    // библиотеке за год накопились тысячи треков.
-    QVariantList topSongs;
-    if (!orderedSongs.isEmpty()) {
-        const auto compare = [](const SongStat *a, const SongStat *b) {
-            if (a->plays != b->plays)
-                return a->plays > b->plays;
-            if (a->milliseconds != b->milliseconds)
-                return a->milliseconds > b->milliseconds;
-            return QString::localeAwareCompare(a->title, b->title) < 0;
-        };
+    const auto compare = [](const SongStat *a, const SongStat *b) {
+        if (a->plays != b->plays)
+            return a->plays > b->plays;
+        if (a->milliseconds != b->milliseconds)
+            return a->milliseconds > b->milliseconds;
+        return QString::localeAwareCompare(a->title, b->title) < 0;
+    };
 
-        const int topCount = qMin(5, orderedSongs.size());
-        std::partial_sort(orderedSongs.begin(), orderedSongs.begin() + topCount,
-                          orderedSongs.end(), compare);
+    const auto buildTopSongs = [&](QVector<const SongStat *> candidates,
+                                   int limit) {
+        QVariantList result;
+        if (candidates.isEmpty())
+            return result;
 
-        topSongs.reserve(topCount);
-        for (int i = 0; i < topCount; ++i) {
-            const SongStat *stat = orderedSongs.at(i);
+        // partial_sort дешевле полной сортировки, если за период
+        // накопились тысячи треков.
+        const int count = qMin(limit, candidates.size());
+        std::partial_sort(candidates.begin(), candidates.begin() + count,
+                          candidates.end(), compare);
+
+        result.reserve(count);
+        for (int i = 0; i < count; ++i) {
+            const SongStat *stat = candidates.at(i);
             if (stat->plays == 0)
                 continue;
 
@@ -365,15 +483,25 @@ QVariantMap ListeningStats::yearStatistics(int year) const
                         normalizedArtist(stat->artist, unknownArtist));
             song.insert(QStringLiteral("plays"), stat->plays);
             song.insert(QStringLiteral("milliseconds"), stat->milliseconds);
-            topSongs.append(song);
+            song.insert(QStringLiteral("soundcloud"), stat->soundCloud);
+            result.append(song);
         }
+        return result;
+    };
+
+    QVector<const SongStat *> soundCloudOnly;
+    soundCloudOnly.reserve(songs.size());
+    for (const SongStat *stat : songs) {
+        if (stat->soundCloud)
+            soundCloudOnly.append(stat);
     }
 
+    QVariantMap result;
     result.insert(QStringLiteral("year"), year);
     result.insert(QStringLiteral("hasData"), totalPlays > 0);
     result.insert(QStringLiteral("plays"), totalPlays);
     result.insert(QStringLiteral("milliseconds"), totalMilliseconds);
-    result.insert(QStringLiteral("uniqueSongs"), orderedSongs.size());
+    result.insert(QStringLiteral("uniqueSongs"), songs.size());
     result.insert(QStringLiteral("uniqueArtists"), artists.size());
     result.insert(QStringLiteral("topArtist"), topArtist);
     result.insert(QStringLiteral("topArtistPlays"), topArtistPlays);
@@ -381,8 +509,58 @@ QVariantMap ListeningStats::yearStatistics(int year) const
     result.insert(QStringLiteral("topSongArtist"), topSongArtist);
     result.insert(QStringLiteral("topSongPlays"), topSongPlays);
     result.insert(QStringLiteral("topSongMilliseconds"), topSongMilliseconds);
-    result.insert(QStringLiteral("topSongs"), topSongs);
+    result.insert(QStringLiteral("soundcloudPlays"), soundCloudPlays);
+    result.insert(QStringLiteral("soundcloudMilliseconds"), soundCloudMilliseconds);
+    result.insert(QStringLiteral("soundcloudSongs"), soundCloudSongs);
+    result.insert(QStringLiteral("localPlays"), localPlays);
+    result.insert(QStringLiteral("localMilliseconds"), localMilliseconds);
+    result.insert(QStringLiteral("localSongs"), localSongs);
+    result.insert(QStringLiteral("topSongs"), buildTopSongs(songs, 5));
+    result.insert(QStringLiteral("topSoundCloudSongs"),
+                  buildTopSongs(soundCloudOnly, 5));
     return result;
+}
+
+QVariantMap ListeningStats::yearStatistics(int year) const
+{
+    QVector<const SongStat *> songs;
+    const auto yearIt = m_years.constFind(year);
+    if (yearIt != m_years.constEnd()) {
+        const auto &yearSongs = yearIt.value();
+        songs.reserve(yearSongs.size());
+        for (auto it = yearSongs.constBegin(); it != yearSongs.constEnd(); ++it)
+            songs.append(&it.value());
+    }
+    return summarize(songs, year);
+}
+
+QVariantMap ListeningStats::overallStatistics() const
+{
+    // Один и тот же трек мог слушаться в разные годы: для итогов за всё
+    // время объединяем записи по ключу, иначе уникальные треки и топы
+    // считались бы по каждому году отдельно.
+    QHash<QString, SongStat> merged;
+    for (auto yearIt = m_years.constBegin(); yearIt != m_years.constEnd();
+         ++yearIt) {
+        const auto &yearSongs = yearIt.value();
+        for (auto it = yearSongs.constBegin(); it != yearSongs.constEnd(); ++it) {
+            const SongStat &stat = it.value();
+            SongStat &total = merged[it.key()];
+            if (total.title.isEmpty())
+                total.title = stat.title;
+            if (total.artist.isEmpty())
+                total.artist = stat.artist;
+            total.plays += stat.plays;
+            total.milliseconds += stat.milliseconds;
+            total.soundCloud = total.soundCloud || stat.soundCloud;
+        }
+    }
+
+    QVector<const SongStat *> songs;
+    songs.reserve(merged.size());
+    for (auto it = merged.constBegin(); it != merged.constEnd(); ++it)
+        songs.append(&it.value());
+    return summarize(songs, -1);
 }
 
 void ListeningStats::reset()

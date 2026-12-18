@@ -71,6 +71,28 @@ void applyFileTags(Song &song, TagLib::FileRef &file)
         song.artist = artist;
 }
 
+// Если тегов в файле нет, но имя сохранено в формате «Исполнитель - Название»
+// (так называют файлы загрузки SoundCloud), используем его как запасной
+// источник. Это также исправляет треки, скачанные до появления записи тегов.
+void applyFileNameTags(Song &song, const QString &baseName)
+{
+    const int separator = baseName.indexOf(QStringLiteral(" - "));
+    if (separator <= 0)
+        return;
+
+    const QString artist = baseName.left(separator).trimmed();
+    const QString title = baseName.mid(separator + 3).trimmed();
+    if (artist.isEmpty() || title.isEmpty())
+        return;
+
+    if (song.artist == MusicLibrary::tr("Неизвестный исполнитель"))
+        song.artist = artist;
+
+    // Название считаем взятым из имени файла, если оно совпадает с ним.
+    if (song.title == baseName)
+        song.title = title;
+}
+
 void sortSongs(QVector<Song> &songs)
 {
     std::sort(songs.begin(), songs.end(), [](const Song &a, const Song &b) {
@@ -113,7 +135,7 @@ struct CachedMetadata
     qint64 seen = 0;
 };
 
-constexpr int kCacheVersion = 1;
+constexpr int kCacheVersion = 2;
 
 QString metadataCacheFilePath()
 {
@@ -227,12 +249,14 @@ void MusicLibrary::loadLibrary()
         song.title = object.value(QStringLiteral("title")).toString();
         song.artist = object.value(QStringLiteral("artist")).toString();
         song.source = object.value(QStringLiteral("source")).toString();
+        song.refreshSource = object.value(QStringLiteral("refreshSource")).toString();
         if (song.source.isEmpty())
             continue;
         if (song.title.isEmpty())
             song.title = QFileInfo(song.source).completeBaseName();
         if (song.artist.isEmpty())
             song.artist = tr("Неизвестный исполнитель");
+        applyFileNameTags(song, QFileInfo(song.source).completeBaseName());
         songs.append(song);
     }
 
@@ -255,19 +279,21 @@ void MusicLibrary::saveLibrary() const
 
     QDir().mkpath(QFileInfo(path).absolutePath());
 
+    // Persist the model contents directly: SongModel exposes the raw vector,
+    // so no QVariant round-trip through model roles is needed.
+    const QVector<Song> &songs = m_songs.songs();
+
     QJsonArray songsArray;
-    // Persist the current model contents.
-    // SongModel doesn't expose raw data, so read via roles/index.
-    const int count = m_songs.rowCount();
-    for (int i = 0; i < count; ++i) {
-        const QModelIndex idx = m_songs.index(i, 0);
+    for (const Song &song : songs) {
+        if (song.source.isEmpty())
+            continue;
+
         QJsonObject object;
-        object.insert(QStringLiteral("title"),
-                      m_songs.data(idx, SongModel::TitleRole).toString());
-        object.insert(QStringLiteral("artist"),
-                      m_songs.data(idx, SongModel::ArtistRole).toString());
-        object.insert(QStringLiteral("source"),
-                      m_songs.data(idx, SongModel::SourceRole).toString());
+        object.insert(QStringLiteral("title"), song.title);
+        object.insert(QStringLiteral("artist"), song.artist);
+        object.insert(QStringLiteral("source"), song.source);
+        if (!song.refreshSource.isEmpty())
+            object.insert(QStringLiteral("refreshSource"), song.refreshSource);
         songsArray.append(object);
     }
 
@@ -340,10 +366,12 @@ void MusicLibrary::startScan(const QString &location)
         return;
 
     m_lastLocation = location;
-    m_songs.clear();
-    emit songsChanged();
     setStatusText(tr("Сканирование…"));
     setScanning(true);
+
+    // Модель не очищаем: пока идёт сканирование, пользователь продолжает
+    // видеть (и может слушать) текущую библиотеку. Если скан не удастся,
+    // она останется целой.
 
 #ifdef Q_OS_ANDROID
     m_scanWatcher.setFuture(QtConcurrent::run([location]() {
@@ -359,15 +387,22 @@ void MusicLibrary::startScan(const QString &location)
 void MusicLibrary::onScanFinished()
 {
     const QVector<Song> found = m_scanWatcher.result();
-    m_songs.setSongs(found);
-    emit songsChanged();
     setScanning(false);
 
-    if (found.isEmpty())
-        setStatusText(tr("Аудиофайлы не найдены"));
-    else
-        setStatusText(tr("Найдено треков: %1").arg(found.size()));
+    if (found.isEmpty()) {
+        // Пустой результат бывает не только у пустой папки: провайдер SAF
+        // мог отозвать доступ или не ответить. Затирать уже сохранённую
+        // библиотеку в этом случае нельзя.
+        if (m_songs.rowCount() == 0)
+            setStatusText(tr("Аудиофайлы не найдены"));
+        else
+            setStatusText(tr("Аудиофайлы не найдены. Показана предыдущая библиотека."));
+        return;
+    }
 
+    m_songs.setSongs(found);
+    emit songsChanged();
+    setStatusText(tr("Найдено треков: %1").arg(found.size()));
     saveLibrary();
 }
 
@@ -447,8 +482,10 @@ QVector<Song> MusicLibrary::scanLocalFolder(const QString &folder)
     while (it.hasNext()) {
         const QString path = it.next();
         const QString suffix = QFileInfo(path).suffix().toLower();
-        if (suffix != QStringLiteral("mp3") && suffix != QStringLiteral("flac"))
+        if (suffix != QStringLiteral("mp3") && suffix != QStringLiteral("flac")
+            && suffix != QStringLiteral("m4a")) {
             continue;
+        }
 
         result.append(readLocalFile(path));
     }
@@ -481,6 +518,8 @@ Song MusicLibrary::readLocalFile(const QString &path)
         qWarning("SomeSic: failed to read tags from \"%s\"", qPrintable(path));
     }
 
+    applyFileNameTags(song, fallbackTitle(path));
+
     return song;
 }
 
@@ -507,6 +546,8 @@ Song MusicLibrary::readMemoryFile(const QByteArray &data, const QString &fallbac
     } catch (...) {
         qWarning("SomeSic: failed to read tags from \"%s\"", qPrintable(source));
     }
+
+    applyFileNameTags(song, fallbackTitle);
 
     return song;
 }
