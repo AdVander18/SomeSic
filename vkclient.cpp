@@ -20,8 +20,8 @@
 
 #include "playbacklog.h"
 
-// Р Р°Р·РјРµСЂ РѕРґРЅРѕР№ СЃС‚СЂР°РЅРёС†С‹ РІС‹РґР°С‡Рё VK. audio.search РїСЂРёРЅРёРјР°РµС‚ РґРѕ 300, РЅРѕ 100
-// РґР°С‘С‚ СЂР°Р·СѓРјРЅС‹Р№ Р±Р°Р»Р°РЅСЃ РјРµР¶РґСѓ СЃРєРѕСЂРѕСЃС‚СЊСЋ РѕС‚РІРµС‚Р° Рё РѕР±СЉС‘РјРѕРј С‚СЂР°С„РёРєР° РЅР° Android.
+// Размер одной страницы выдачи VK. audio.search принимает до 300, но 100
+// даёт разумный баланс между скоростью ответа и объёмом трафика на Android.
 static const int kSearchPageSize = 100;
 static const QString kAccessTokenSettingKey = QStringLiteral("vk/accessToken");
 static const QString kCookiePSettingKey = QStringLiteral("vk/cookieP");
@@ -29,9 +29,9 @@ static const QString kCookieRemixsidSettingKey = QStringLiteral("vk/cookieRemixs
 static const QString kWebTokenSettingKey = QStringLiteral("vk/webToken");
 static const QString kWebTokenExpiresSettingKey = QStringLiteral("vk/webTokenExpires");
 
-// VK РѕС‚РґР°С‘С‚ РјРµС‚РѕРґС‹ РјСѓР·С‹РєРё С‚РѕР»СЊРєРѕ web-РєР»РёРµРЅС‚Сѓ. РўРѕРєРµРЅ РґР»СЏ РЅРµРіРѕ РїРѕР»СѓС‡Р°РµС‚СЃСЏ
-// РѕР±РјРµРЅРѕРј cookies p + remixsid РЅР° login.vk.ru; Р·Р°РїСЂРѕСЃС‹ РёРґСѓС‚ СЃ Р±СЂР°СѓР·РµСЂРЅС‹Рј
-// User-Agent, РёРЅР°С‡Рµ VK СЃС‡РёС‚Р°РµС‚ РєР»РёРµРЅС‚Р° РЅРµРёР·РІРµСЃС‚РЅС‹Рј.
+// VK отдаёт методы музыки только web-клиенту. Токен для него получается
+// обменом cookies p + remixsid на login.vk.ru; запросы идут с браузерным
+// User-Agent, иначе VK считает клиента неизвестным.
 static const char kWebUserAgent[] =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:153.0) "
     "Gecko/20100101 Firefox/153.0";
@@ -39,8 +39,8 @@ static const QString kWebTokenUrl = QStringLiteral("https://login.vk.ru/?act=web
 static const QString kWebSearchUrl = QStringLiteral("https://api.vk.ru/method/audio.search");
 static const QString kWebClientId = QStringLiteral("6287487");
 
-// РџРѕР»СЊР·РѕРІР°С‚РµР»СЊ РјРѕР¶РµС‚ РІСЃС‚Р°РІРёС‚СЊ РєР°Рє СЃР°Рј С‚РѕРєРµРЅ, С‚Р°Рє Рё СЃРєРѕРїРёСЂРѕРІР°РЅРЅС‹Р№ С„СЂР°РіРјРµРЅС‚
-// Р°РґСЂРµСЃРЅРѕР№ СЃС‚СЂРѕРєРё VK РІРёРґР° В«access_token=...&expires_in=0&user_id=...В».
+// Пользователь может вставить как сам токен, так и скопированный фрагмент
+// адресной строки VK вида «access_token=...&expires_in=0&user_id=...».
 static QString normalizeAccessToken(const QString &raw)
 {
     QString token = raw.trimmed();
@@ -49,20 +49,20 @@ static QString normalizeAccessToken(const QString &raw)
         token = token.mid(1, token.size() - 2).trimmed();
     }
 
-    // РўРѕРєРµРЅ РјРѕР¶РµС‚ Р±С‹С‚СЊ РІ РЅРѕРІРѕРј С„РѕСЂРјР°С‚Рµ (vk1.a....) РёР»Рё СЃС‚Р°СЂРѕРј (РґР»РёРЅРЅР°СЏ
-    // hex-СЃС‚СЂРѕРєР°), РїРѕСЌС‚РѕРјСѓ Р·Р°Р±РёСЂР°РµРј РІСЃС‘ РґРѕ СЂР°Р·РґРµР»РёС‚РµР»СЏ '&' РёР»Рё РїСЂРѕР±РµР»Р°,
-    // Р° РЅРµ С‚РѕР»СЊРєРѕ В«Р±РµР·РѕРїР°СЃРЅС‹РµВ» СЃРёРјРІРѕР»С‹.
+    // Токен может быть в новом формате (vk1.a....) или старом (длинная
+    // hex-строка), поэтому забираем всё до разделителя '&' или пробела,
+    // а не только «безопасные» символы.
     const QRegularExpression re(QStringLiteral("access_token=([^&\\s\"']+)"));
     const QRegularExpressionMatch match = re.match(token);
     if (match.hasMatch())
         return match.captured(1);
 
-    // Р•СЃР»Рё РІСЃС‚Р°РІРёР»Рё РіРѕР»С‹Р№ РїР°СЂР°РјРµС‚СЂ Р±РµР· РёРјРµРЅРё (СЂРµРґРєРёР№ СЃР»СѓС‡Р°Р№) вЂ” РЅРµ С‚СЂРѕРіР°РµРј.
+    // Если вставили голый параметр без имени (редкий случай) — не трогаем.
     return token;
 }
 
-// РџРѕР»СЊР·РѕРІР°С‚РµР»СЊ РјРѕР¶РµС‚ РІСЃС‚Р°РІРёС‚СЊ Р·РЅР°С‡РµРЅРёРµ cookie С†РµР»РёРєРѕРј, С„СЂР°РіРјРµРЅС‚
-// В«p=...;В» РёР»Рё СЃС‚СЂРѕРєСѓ В«p=...; remixsid=...В». РћСЃС‚Р°РІР»СЏРµРј С‚РѕР»СЊРєРѕ Р·РЅР°С‡РµРЅРёРµ.
+// Пользователь может вставить значение cookie целиком, фрагмент
+// «p=...;» или строку «p=...; remixsid=...». Оставляем только значение.
 static QString normalizeCookie(const QString &raw, const QString &name)
 {
     QString value = raw.trimmed();
@@ -71,8 +71,8 @@ static QString normalizeCookie(const QString &raw, const QString &name)
         value = value.mid(1, value.size() - 2).trimmed();
     }
 
-    // Р•СЃР»Рё РІСЃС‚Р°РІРёР»Рё РІСЃСЋ СЃС‚СЂРѕРєСѓ Cookie: В«remixsid=...; p=...; ...В», Р·Р°Р±РёСЂР°РµРј
-    // РёР· РЅРµС‘ РЅСѓР¶РЅСѓСЋ РїР°СЂСѓ, Р° РЅРµ РїРµСЂРІРѕРµ Р·РЅР°С‡РµРЅРёРµ.
+    // Если вставили всю строку Cookie: «remixsid=...; p=...; ...», забираем
+    // из неё нужную пару, а не первое значение.
     const QStringList parts = value.split(QLatin1Char(';'), Qt::SkipEmptyParts);
     for (const QString &part : parts) {
         const QString pair = part.trimmed();
@@ -94,9 +94,9 @@ static QString normalizeCookie(const QString &raw, const QString &name)
     return value.trimmed();
 }
 
-// Web-token РјРѕР¶РЅРѕ РІСЃС‚Р°РІРёС‚СЊ РєР°Рє СЃР°Рј С‚РѕРєРµРЅ, РєР°Рє С„СЂР°РіРјРµРЅС‚
-// В«access_token=...&expires_in=...В» РёР»Рё РєР°Рє РІРµСЃСЊ JSON РѕС‚РІРµС‚Р°
-// login.vk.ru/?act=web_token СЃ РїРѕР»СЏРјРё access_token Рё expires.
+// Web-token можно вставить как сам токен, как фрагмент
+// «access_token=...&expires_in=...» или как весь JSON ответа
+// login.vk.ru/?act=web_token с полями access_token и expires.
 static QString normalizeWebToken(const QString &raw, qint64 *expiresAt)
 {
     QString value = raw.trimmed();
@@ -134,20 +134,20 @@ static QString normalizeWebToken(const QString &raw, qint64 *expiresAt)
     return value;
 }
 
-// VK РІС‹РґР°С‘С‚ РґРІР° РІРёРґР° С‚РѕРєРµРЅРѕРІ: Р°РЅРѕРЅРёРјРЅС‹Р№ (РїСЂРµС„РёРєСЃ В«anonym.В») Рё
-// РїРѕР»СЊР·РѕРІР°С‚РµР»СЊСЃРєРёР№. РђРЅРѕРЅРёРјРЅС‹Р№ РїРѕР·РІРѕР»СЏРµС‚ Р»РёС€СЊ С‡Р°СЃС‚СЊ РјРµС‚РѕРґРѕРІ (users.get),
-// Р° РјСѓР·С‹РєСѓ РёС‰РµС‚ С‚РѕР»СЊРєРѕ РїРѕР»СЊР·РѕРІР°С‚РµР»СЊСЃРєРёР№ web-token.
+// VK выдаёт два вида токенов: анонимный (префикс «anonym.») и
+// пользовательский. Анонимный позволяет лишь часть методов (users.get),
+// а музыку ищет только пользовательский web-token.
 static bool isAnonymousWebToken(const QString &token)
 {
     return token.startsWith(QStringLiteral("anonym."), Qt::CaseInsensitive);
 }
 
-// --- РРјРїРѕСЂС‚ web-token РёР· localStorage Р±СЂР°СѓР·РµСЂР° --------------------------
-// VK РѕР±РЅРѕРІР»СЏРµС‚ web-token СЃР°Рј, РїРѕРєР° РІ Р±СЂР°СѓР·РµСЂРµ РѕС‚РєСЂС‹С‚Р° Р»СЋР±Р°СЏ СЃС‚СЂР°РЅРёС†Р° vk.ru,
-// Рё СЃРєР»Р°РґС‹РІР°РµС‚ РµРіРѕ РІ localStorage. Р§РёС‚Р°С‚СЊ СЌС‚Рѕ С…СЂР°РЅРёР»РёС‰Рµ РїСЂРѕС‰Рµ Рё Р±РµР·РѕРїР°СЃРЅРµРµ,
-// С‡РµРј РїРѕРІС‚РѕСЂСЏС‚СЊ cookies: СЃРµСЃСЃРёСЏ Р±СЂР°СѓР·РµСЂР° РЅРµ Р·Р°С‚СЂР°РіРёРІР°РµС‚СЃСЏ, Р° С‚РѕРєРµРЅ РІСЃРµРіРґР°
-// СЃРІРµР¶РёР№. РџРѕРґРґРµСЂР¶РёРІР°СЋС‚СЃСЏ Gecko-Р±СЂР°СѓР·РµСЂС‹ (Firefox, Zen, LibreWolf, Waterfox):
-// Сѓ РЅРёС… localStorage Р»РµР¶РёС‚ РІ РѕР±С‹С‡РЅРѕРј SQLite-С„Р°Р№Р»Рµ.
+// --- Импорт web-token из localStorage браузера --------------------------
+// VK обновляет web-token сам, пока в браузере открыта любая страница vk.ru,
+// и складывает его в localStorage. Читать это хранилище проще и безопаснее,
+// чем повторять cookies: сессия браузера не затрагивается, а токен всегда
+// свежий. Поддерживаются Gecko-браузеры (Firefox, Zen, LibreWolf, Waterfox):
+// у них localStorage лежит в обычном SQLite-файле.
 
 struct BrowserTokenCandidate
 {
@@ -187,9 +187,9 @@ static QStringList geckoProfileRoots()
     return roots;
 }
 
-// РљРѕРїРёСЂСѓРµРј Р±Р°Р·Сѓ РІРѕ РІСЂРµРјРµРЅРЅСѓСЋ РїР°РїРєСѓ: Р±СЂР°СѓР·РµСЂ РґРµСЂР¶РёС‚ РµС‘ РѕС‚РєСЂС‹С‚РѕР№, Р° С‡РёС‚Р°С‚СЊ
-// С‡СѓР¶РѕР№ С„Р°Р№Р» В«РЅР° Р¶РёРІСѓСЋВ» РЅР° Windows РЅРµР»СЊР·СЏ. Р’РјРµСЃС‚Рµ СЃ Р±Р°Р·РѕР№ РїРµСЂРµРЅРѕСЃРёРј -wal,
-// РёРЅР°С‡Рµ РјРѕР¶РЅРѕ РЅРµ СѓРІРёРґРµС‚СЊ РїРѕСЃР»РµРґРЅРёРµ Р·Р°РїРёСЃРё.
+// Копируем базу во временную папку: браузер держит её открытой, а читать
+// чужой файл «на живую» на Windows нельзя. Вместе с базой переносим -wal,
+// иначе можно не увидеть последние записи.
 static void collectBrowserTokens(const QString &databasePath,
                                  QVector<BrowserTokenCandidate> &tokens)
 {
@@ -218,8 +218,8 @@ static void collectBrowserTokens(const QString &databasePath,
         if (database.open()) {
             QSqlQuery query(database);
             query.setForwardOnly(true);
-            // РљР»СЋС‡ РІРєР»СЋС‡Р°РµС‚ id web-РїСЂРёР»РѕР¶РµРЅРёСЏ: РІ С‚РѕРј Р¶Рµ РїСЂРѕС„РёР»Рµ РјРѕРіСѓС‚ Р»РµР¶Р°С‚СЊ
-            // С‚РѕРєРµРЅС‹ РґСЂСѓРіРёС… VK-РїСЂРёР»РѕР¶РµРЅРёР№ (id., dev.), РѕРЅРё РґР»СЏ РјСѓР·С‹РєРё РЅРµ РіРѕРґСЏС‚СЃСЏ.
+            // Ключ включает id web-приложения: в том же профиле могут лежать
+            // токены других VK-приложений (id., dev.), они для музыки не годятся.
             query.prepare(QStringLiteral(
                 "SELECT value FROM data WHERE key = ?"));
             query.addBindValue(kWebClientId
@@ -286,7 +286,7 @@ VkClient::VkClient(QObject *parent)
         savedExpires = settings.value(kWebTokenExpiresSettingKey, savedExpires)
                            .toLongLong();
         const qint64 now = QDateTime::currentSecsSinceEpoch();
-        // РџСЂРѕСЃСЂРѕС‡РµРЅРЅС‹Р№ С‚РѕРєРµРЅ РЅРµ Р·Р°РіСЂСѓР¶Р°РµРј: РїСѓСЃС‚СЊ РїРѕР»СЊР·РѕРІР°С‚РµР»СЊ РІСЃС‚Р°РІРёС‚ РЅРѕРІС‹Р№.
+        // Просроченный токен не загружаем: пусть пользователь вставит новый.
         if (savedExpires > 0 && savedExpires <= now) {
             settings.remove(kWebTokenSettingKey);
             settings.remove(kWebTokenExpiresSettingKey);
@@ -303,9 +303,9 @@ VkClient::VkClient(QObject *parent)
         m_webTokenExpiresAt = savedExpires;
     }
 
-    // Р•СЃР»Рё СЃРѕС…СЂР°РЅС‘РЅРЅРѕРіРѕ С‚РѕРєРµРЅР° РЅРµС‚ РёР»Рё РѕРЅ РІРѕС‚-РІРѕС‚ РёСЃС‚РµС‡С‘С‚, СЃСЂР°Р·Сѓ РїСЂРѕР±СѓРµРј
-    // РІР·СЏС‚СЊ СЃРІРµР¶РёР№ РёР· localStorage Р±СЂР°СѓР·РµСЂР°: С‚РѕРіРґР° РїРѕРёСЃРє СЂР°Р±РѕС‚Р°РµС‚ Р±РµР·
-    // СЂСѓС‡РЅРѕРіРѕ РєРѕРїРёСЂРѕРІР°РЅРёСЏ С‚РѕРєРµРЅР°.
+    // Если сохранённого токена нет или он вот-вот истечёт, сразу пробуем
+    // взять свежий из localStorage браузера: тогда поиск работает без
+    // ручного копирования токена.
     if (!webTokenValid())
         importBrowserToken();
 
@@ -344,7 +344,7 @@ Java_org_somesic_SomeSicActivity_nativeOnVkTokenReceived(JNIEnv *, jclass, jstri
 
 int VkClient::searchResultLimit()
 {
-    // VK РЅРµ РѕРіСЂР°РЅРёС‡РёРІР°РµС‚ РѕР±С‰РµРµ С‡РёСЃР»Рѕ СЂРµР·СѓР»СЊС‚Р°С‚РѕРІ РїРѕРёСЃРєР°, РїРѕСЌС‚РѕРјСѓ РїСЂРµРґРµР»Р° РЅРµС‚.
+    // VK не ограничивает общее число результатов поиска, поэтому предела нет.
     return 0;
 }
 
@@ -423,8 +423,8 @@ void VkClient::setWebToken(const QString &value)
 bool VkClient::importBrowserToken()
 {
     const qint64 now = QDateTime::currentSecsSinceEpoch();
-    // РќРµ РїРµСЂРµС‡РёС‚С‹РІР°РµРј РґРёСЃРє РЅР° РєР°Р¶РґС‹Р№ Р·Р°РїСЂРѕСЃ: РѕРґРЅРѕР№ РїРѕРїС‹С‚РєРё РІ 15 СЃРµРєСѓРЅРґ
-    // РґРѕСЃС‚Р°С‚РѕС‡РЅРѕ, С‡С‚РѕР±С‹ РїРѕРґС…РІР°С‚РёС‚СЊ С‚РѕРєРµРЅ, РѕР±РЅРѕРІР»С‘РЅРЅС‹Р№ Р±СЂР°СѓР·РµСЂРѕРј.
+    // Не перечитываем диск на каждый запрос: одной попытки в 15 секунд
+    // достаточно, чтобы подхватить токен, обновлённый браузером.
     if (now - m_lastBrowserTokenAttempt < 15)
         return false;
     m_lastBrowserTokenAttempt = now;
@@ -442,7 +442,7 @@ bool VkClient::importBrowserToken()
                 profile + QStringLiteral("/storage/default")));
             if (!storageDir.exists())
                 continue;
-            // Р Р°Р·РЅС‹Рµ РІРєР»Р°РґРєРё/РєРѕРЅС‚РµР№РЅРµСЂС‹ С…СЂР°РЅСЏС‚ С‚РѕРєРµРЅС‹ РІ РѕС‚РґРµР»СЊРЅС‹С… origin-РїР°РїРєР°С….
+            // Разные вкладки/контейнеры хранят токены в отдельных origin-папках.
             const QStringList origins = storageDir.entryList(
                 QStringList{QStringLiteral("https+++vk*")},
                 QDir::Dirs | QDir::NoDotAndDotDot);
@@ -456,8 +456,8 @@ bool VkClient::importBrowserToken()
 
     BrowserTokenCandidate best;
     for (const BrowserTokenCandidate &candidate : candidates) {
-        // РџСЂРѕСЃСЂРѕС‡РµРЅРЅС‹Р№ С‚РѕРєРµРЅ Р±СЂР°СѓР·РµСЂ РѕР±РЅРѕРІРёС‚ РїСЂРё СЃР»РµРґСѓСЋС‰РµРј РѕС‚РєСЂС‹С‚РёРё vk.ru;
-        // С‚Р°РєРѕР№ РєР°РЅРґРёРґР°С‚ Р±РµСЃРїРѕР»РµР·РµРЅ.
+        // Просроченный токен браузер обновит при следующем открытии vk.ru;
+        // такой кандидат бесполезен.
         if (candidate.expires > 0 && candidate.expires <= now + 60)
             continue;
         if (best.token.isEmpty() || candidate.expires > best.expires)
@@ -467,7 +467,7 @@ bool VkClient::importBrowserToken()
     if (best.token.isEmpty())
         return false;
 
-    // РќРµ РїРµСЂРµР·Р°РїРёСЃС‹РІР°РµРј С‚РѕРєРµРЅ, РєРѕС‚РѕСЂС‹Р№ Р¶РёРІС‘С‚ РЅРµ РјРµРЅСЊС€Рµ РЅР°Р№РґРµРЅРЅРѕРіРѕ.
+    // Не перезаписываем токен, который живёт не меньше найденного.
     if (!m_webToken.isEmpty() && best.expires <= m_webTokenExpiresAt)
         return false;
 
@@ -481,8 +481,8 @@ bool VkClient::importBrowserToken()
 
 bool VkClient::hasWebCookies() const
 {
-    // Р”Р»СЏ СЃРµСЃСЃРёРё РґРѕСЃС‚Р°С‚РѕС‡РЅРѕ remixsid; p РЅСѓР¶РµРЅ РЅРµ РІРѕ РІСЃРµС… Р°РєРєР°СѓРЅС‚Р°С… Рё
-    // РґРѕР±Р°РІР»СЏРµС‚СЃСЏ РІ Cookie, С‚РѕР»СЊРєРѕ РµСЃР»Рё РѕРЅ РµСЃС‚СЊ.
+    // Для сессии достаточно remixsid; p нужен не во всех аккаунтах и
+    // добавляется в Cookie, только если он есть.
     return !m_webCookieRemixsid.isEmpty();
 }
 
@@ -490,11 +490,11 @@ bool VkClient::webTokenValid() const
 {
     if (m_webToken.isEmpty())
         return false;
-    // 0 РѕР·РЅР°С‡Р°РµС‚ В«СЃСЂРѕРє РЅРµРёР·РІРµСЃС‚РµРЅВ» (С‚РѕРєРµРЅ РІСЃС‚Р°РІР»РµРЅ РІСЂСѓС‡РЅСѓСЋ): РїСЂРѕР±СѓРµРј РµРіРѕ,
-    // Р° РїСЂРё РѕС€РёР±РєРµ 5 РїРѕРїСЂРѕСЃРёРј РІСЃС‚Р°РІРёС‚СЊ РЅРѕРІС‹Р№.
+    // 0 означает «срок неизвестен» (токен вставлен вручную): пробуем его,
+    // а при ошибке 5 попросим вставить новый.
     if (m_webTokenExpiresAt == 0)
         return true;
-    // РћР±РЅРѕРІР»СЏРµРј Р·Р°СЂР°РЅРµРµ, С‡С‚РѕР±С‹ Р·Р°РїСЂРѕСЃ РЅРµ СѓРїР°Р» РЅР° РёСЃС‚РµС‡РµРЅРёРё С‚РѕРєРµРЅР°.
+    // Обновляем заранее, чтобы запрос не упал на истечении токена.
     const qint64 now = QDateTime::currentSecsSinceEpoch();
     return m_webTokenExpiresAt - now > 600;
 }
@@ -507,7 +507,7 @@ void VkClient::search(const QString &query)
         return;
     }
 
-    // РќРѕРІС‹Р№ Р·Р°РїСЂРѕСЃ РѕС‚РјРµРЅСЏРµС‚ РїСЂРµРґС‹РґСѓС‰РёР№: РѕС‚РІРµС‚С‹ СЃС‚Р°СЂРѕР№ РіРµРЅРµСЂР°С†РёРё РёРіРЅРѕСЂРёСЂСѓСЋС‚СЃСЏ.
+    // Новый запрос отменяет предыдущий: ответы старой генерации игнорируются.
     ++m_searchGeneration;
     const quint64 generation = m_searchGeneration;
     m_searchAuthRetried = false;
@@ -526,9 +526,9 @@ void VkClient::search(const QString &query)
     if (m_accessToken.isEmpty() && !hasWebCookies() && m_webToken.isEmpty()
         && !importBrowserToken()) {
         setSearching(false);
-        setSearchError(tr("РЈРєР°Р¶РёС‚Рµ web-token РІ РЅР°СЃС‚СЂРѕР№РєР°С… Vk РёР»Рё РѕС‚РєСЂРѕР№С‚Рµ "
-                          "vk.ru РІ Firefox/Zen вЂ” РїСЂРёР»РѕР¶РµРЅРёРµ СЃР°РјРѕ РІРѕР·СЊРјС‘С‚ "
-                          "С‚РѕРєРµРЅ РёР· Р±СЂР°СѓР·РµСЂР°."));
+        setSearchError(tr("Укажите web-token в настройках Vk или откройте "
+                          "vk.ru в Firefox/Zen — приложение само возьмёт "
+                          "токен из браузера."));
         return;
     }
 
@@ -548,8 +548,8 @@ void VkClient::fetchSearchPage(quint64 generation, bool firstPage)
 {
     setSearchError({});
 
-    // РЎР°РјС‹Р№ Р±С‹СЃС‚СЂС‹Р№ РїСѓС‚СЊ вЂ” СЃРІРµР¶РёР№ web-token РёР· localStorage Р±СЂР°СѓР·РµСЂР°: РѕРЅ
-    // РѕР±РЅРѕРІР»СЏРµС‚СЃСЏ СЃР°Рј, РїРѕРєР° РѕС‚РєСЂС‹С‚Р° Р»СЋР±Р°СЏ СЃС‚СЂР°РЅРёС†Р° vk.ru.
+    // Самый быстрый путь — свежий web-token из localStorage браузера: он
+    // обновляется сам, пока открыта любая страница vk.ru.
     if (!webTokenValid())
         importBrowserToken();
 
@@ -558,8 +558,8 @@ void VkClient::fetchSearchPage(quint64 generation, bool firstPage)
         return;
     }
 
-    // Р•СЃР»Рё РµСЃС‚СЊ cookies, РѕР±РјРµРЅРёРІР°РµРј РёС… РЅР° web-token: РѕР±С‹С‡РЅС‹Р№ OAuth-С‚РѕРєРµРЅ VK
-    // Р±РѕР»СЊС€Рµ РЅРµ РїСѓСЃРєР°РµС‚ РІ РјРµС‚РѕРґС‹ РјСѓР·С‹РєРё (РѕС€РёР±РєР° 3 В«Unknown methodВ»).
+    // Если есть cookies, обмениваем их на web-token: обычный OAuth-токен VK
+    // больше не пускает в методы музыки (ошибка 3 «Unknown method»).
     if (hasWebCookies()) {
         requestWebToken(generation, firstPage, /*comFallback=*/false);
         return;
@@ -570,10 +570,10 @@ void VkClient::fetchSearchPage(quint64 generation, bool firstPage)
 
 void VkClient::requestWebToken(quint64 generation, bool firstPage, bool comFallback)
 {
-    // VK РїСЂРёРІСЏР·С‹РІР°РµС‚ web_token Рє РїР°СЂРµ В«С…РѕСЃС‚ + OriginВ»: login.vk.ru РїСЂРёРЅРёРјР°РµС‚
-    // С‚РѕР»СЊРєРѕ https://vk.ru, login.vk.com вЂ” С‚РѕР»СЊРєРѕ https://vk.com. Р•СЃР»Рё
-    // СЃРµСЃСЃРёСЏ РїРѕР»СЊР·РѕРІР°С‚РµР»СЏ Р¶РёРІС‘С‚ РЅР° vk.com, РїРµСЂРІС‹Р№ РІР°СЂРёР°РЅС‚ РѕС‚РІРµС‚РёС‚
-    // unauthorized, Рё РјС‹ Р°РІС‚РѕРјР°С‚РёС‡РµСЃРєРё РїСЂРѕР±СѓРµРј РІС‚РѕСЂРѕР№.
+    // VK привязывает web_token к паре «хост + Origin»: login.vk.ru принимает
+    // только https://vk.ru, login.vk.com — только https://vk.com. Если
+    // сессия пользователя живёт на vk.com, первый вариант ответит
+    // unauthorized, и мы автоматически пробуем второй.
     const QUrl tokenUrl(comFallback ? QStringLiteral("https://login.vk.com/?act=web_token")
                                     : kWebTokenUrl);
     const QByteArray origin = comFallback ? QByteArrayLiteral("https://vk.com")
@@ -617,7 +617,7 @@ void VkClient::handleWebTokenReply(QNetworkReply *reply, quint64 generation,
     };
 
     if (reply->error() != QNetworkReply::NoError) {
-        fail(tr("РќРµ СѓРґР°Р»РѕСЃСЊ РїРѕР»СѓС‡РёС‚СЊ web-token VK: %1")
+        fail(tr("Не удалось получить web-token VK: %1")
                  .arg(reply->errorString()));
         return;
     }
@@ -625,7 +625,7 @@ void VkClient::handleWebTokenReply(QNetworkReply *reply, quint64 generation,
     QJsonParseError parseError;
     const QJsonDocument doc = QJsonDocument::fromJson(reply->readAll(), &parseError);
     if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
-        fail(tr("РќРµРІРµСЂРЅС‹Р№ РѕС‚РІРµС‚ VK РїСЂРё РїРѕР»СѓС‡РµРЅРёРё web-token"));
+        fail(tr("Неверный ответ VK при получении web-token"));
         return;
     }
 
@@ -633,12 +633,12 @@ void VkClient::handleWebTokenReply(QNetworkReply *reply, quint64 generation,
     if (root.value(QStringLiteral("type")).toString() != QStringLiteral("okay")) {
         const QString info = root.value(QStringLiteral("error_info")).toString();
         if (info.compare(QStringLiteral("unauthorized"), Qt::CaseInsensitive) == 0) {
-            fail(tr("VK РЅРµ РїСЂРёРЅСЏР» cookies. Р’РѕР№РґРёС‚Рµ РЅР° vk.ru Р·Р°РЅРѕРІРѕ Рё РѕР±РЅРѕРІРёС‚Рµ "
-                    "remixsid Р»РёР±Рѕ РІРѕР·СЊРјРёС‚Рµ web-token РёР· localStorage "
-                    "(Console РЅР° vk.ru/music)."));
+            fail(tr("VK не принял cookies. Войдите на vk.ru заново и обновите "
+                    "remixsid либо возьмите web-token из localStorage "
+                    "(Console на vk.ru/music)."));
         } else {
-            fail(tr("VK РЅРµ РІС‹РґР°Р» web-token: %1")
-                     .arg(info.isEmpty() ? tr("РЅРµРёР·РІРµСЃС‚РЅР°СЏ РѕС€РёР±РєР°") : info));
+            fail(tr("VK не выдал web-token: %1")
+                     .arg(info.isEmpty() ? tr("неизвестная ошибка") : info));
         }
         return;
     }
@@ -646,20 +646,20 @@ void VkClient::handleWebTokenReply(QNetworkReply *reply, quint64 generation,
     const QJsonObject data = root.value(QStringLiteral("data")).toObject();
     const QString token = data.value(QStringLiteral("access_token")).toString().trimmed();
     if (token.isEmpty()) {
-        fail(tr("VK РІРµСЂРЅСѓР» РїСѓСЃС‚РѕР№ web-token"));
+        fail(tr("VK вернул пустой web-token"));
         return;
     }
 
     qint64 expires = data.value(QStringLiteral("expires")).toVariant().toLongLong();
     const qint64 now = QDateTime::currentSecsSinceEpoch();
-    // Р’ web_token РїРѕР»Рµ expires вЂ” Р°Р±СЃРѕР»СЋС‚РЅРѕРµ unix-РІСЂРµРјСЏ; РЅР° РІСЃСЏРєРёР№ СЃР»СѓС‡Р°Р№
-    // РїРѕРґРґРµСЂР¶РёРІР°РµРј Рё РѕС‚РЅРѕСЃРёС‚РµР»СЊРЅС‹Р№ СЃСЂРѕРє Р¶РёР·РЅРё.
+    // В web_token поле expires — абсолютное unix-время; на всякий случай
+    // поддерживаем и относительный срок жизни.
     if (expires < 1000000000LL)
         expires = now + qMax<qint64>(expires, 3600);
 
-    // РЎРѕС…СЂР°РЅСЏРµРј С‚РѕРєРµРЅ РІ РЅР°СЃС‚СЂРѕР№РєР°С…: РёРЅР°С‡Рµ РїРѕР»СѓС‡РµРЅРЅС‹Р№ РїРѕ cookies web-token
-    // С‚РµСЂСЏРµС‚СЃСЏ РїСЂРё РїРµСЂРµР·Р°РїСѓСЃРєРµ, Рё РїСЂРёР»РѕР¶РµРЅРёРµ СЃРЅРѕРІР° РІС‹РЅСѓР¶РґРµРЅРѕ РѕР±РјРµРЅРёРІР°С‚СЊ
-    // cookies (РёР»Рё РѕСЃС‚Р°С‘С‚СЃСЏ Р±РµР· РґРѕСЃС‚СѓРїР°, РµСЃР»Рё cookies РЅРµ Р·Р°РґР°РЅС‹).
+    // Сохраняем токен в настройках: иначе полученный по cookies web-token
+    // теряется при перезапуске, и приложение снова вынуждено обменивать
+    // cookies (или остаётся без доступа, если cookies не заданы).
     QJsonObject stored;
     stored.insert(QStringLiteral("access_token"), token);
     stored.insert(QStringLiteral("expires"), expires);
@@ -674,15 +674,15 @@ void VkClient::sendSearchRequest(quint64 generation, bool firstPage)
     const bool useWebToken = !m_webToken.isEmpty();
 
     if (useWebToken && isAnonymousWebToken(m_webToken)) {
-        // РђРЅРѕРЅРёРјРЅС‹Р№ С‚РѕРєРµРЅ VK РІС‹РґР°С‘С‚ РґР»СЏ РїСѓР±Р»РёС‡РЅС‹С… СЃС‚СЂР°РЅРёС†, РЅРѕ РїРѕРёСЃРє РјСѓР·С‹РєРё
-        // СЃ РЅРёРј Р·Р°РєСЂС‹С‚ (РєРѕРґ 28/1114). РќРµ С‚СЂР°С‚РёРј Р·Р°РїСЂРѕСЃ вЂ” РѕР±СЉСЏСЃРЅСЏРµРј, С‡С‚Рѕ РЅСѓР¶РЅРѕ.
+        // Анонимный токен VK выдаёт для публичных страниц, но поиск музыки
+        // с ним закрыт (код 28/1114). Не тратим запрос — объясняем, что нужно.
         if (firstPage)
             setSearching(false);
         else
             setLoadingMore(false);
-        setSearchError(tr("Р’СЃС‚Р°РІР»РµРЅ Р°РЅРѕРЅРёРјРЅС‹Р№ С‚РѕРєРµРЅ вЂ” VK РЅРµ СЂР°Р·СЂРµС€Р°РµС‚ СЃ РЅРёРј "
-                          "РїРѕРёСЃРє РјСѓР·С‹РєРё. РќСѓР¶РµРЅ РїРѕР»СЊР·РѕРІР°С‚РµР»СЊСЃРєРёР№ web-token: "
-                          "РЅР° vk.ru/music РѕС‚РєСЂРѕР№С‚Рµ Console Рё РІС‹РїРѕР»РЅРёС‚Рµ "
+        setSearchError(tr("Вставлен анонимный токен — VK не разрешает с ним "
+                          "поиск музыки. Нужен пользовательский web-token: "
+                          "на vk.ru/music откройте Console и выполните "
                           "copy(localStorage['6287487:web_token:login:auth'])."));
         return;
     }
@@ -719,7 +719,7 @@ void VkClient::sendSearchRequest(quint64 generation, bool firstPage)
         params.addQueryItem(QStringLiteral("count"), QString::number(kSearchPageSize));
         params.addQueryItem(QStringLiteral("offset"), QString::number(m_searchOffset));
         params.addQueryItem(QStringLiteral("access_token"), m_accessToken);
-        // audio.search СЃС‚Р°Р±РёР»СЊРЅРѕ СЂР°Р±РѕС‚Р°РµС‚ РЅР° РІРµСЂСЃРёРё 5.131.
+        // audio.search стабильно работает на версии 5.131.
         params.addQueryItem(QStringLiteral("v"), QStringLiteral("5.131"));
         params.addQueryItem(QStringLiteral("https"), QStringLiteral("1"));
         url.setQuery(params);
@@ -748,11 +748,11 @@ void VkClient::handleSearchReply(QNetworkReply *reply, quint64 generation, bool 
     if (reply->error() != QNetworkReply::NoError) {
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         if (status == 401 || status == 403) {
-            setSearchError(tr("VK РѕС‚РєР»РѕРЅРёР» РїРѕРёСЃРє (HTTP %1). "
-                              "РџСЂРѕРІРµСЂСЊС‚Рµ access token РІ РЅР°СЃС‚СЂРѕР№РєР°С….")
+            setSearchError(tr("VK отклонил поиск (HTTP %1). "
+                              "Проверьте access token в настройках.")
                                .arg(status));
         } else {
-            setSearchError(tr("РќРµ СѓРґР°Р»РѕСЃСЊ РІС‹РїРѕР»РЅРёС‚СЊ РїРѕРёСЃРє РІ VK: %1")
+            setSearchError(tr("Не удалось выполнить поиск в VK: %1")
                                .arg(reply->errorString()));
         }
         return;
@@ -761,25 +761,25 @@ void VkClient::handleSearchReply(QNetworkReply *reply, quint64 generation, bool 
     QJsonParseError parseError;
     const QJsonDocument doc = QJsonDocument::fromJson(reply->readAll(), &parseError);
     if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
-        setSearchError(tr("РќРµРІРµСЂРЅС‹Р№ РѕС‚РІРµС‚ РїРѕРёСЃРєР° РѕС‚ VK"));
+        setSearchError(tr("Неверный ответ поиска от VK"));
         return;
     }
 
     const QJsonObject root = doc.object();
 
-    // РћС€РёР±РєРё VK API РїСЂРёС…РѕРґСЏС‚ СЃ HTTP 200 РІ РІРёРґРµ {"error": {...}}.
+    // Ошибки VK API приходят с HTTP 200 в виде {"error": {...}}.
     if (root.contains(QStringLiteral("error"))) {
         const QJsonObject error = root.value(QStringLiteral("error")).toObject();
         const int code = error.value(QStringLiteral("error_code")).toInt();
         const QString message = error.value(QStringLiteral("error_msg")).toString();
         if (code == 5) {
-            // Web-token РјРѕРі РёСЃС‚РµС‡СЊ СЂР°РЅСЊС€Рµ СЃСЂРѕРєР°: СѓР±РёСЂР°РµРј РµРіРѕ, С‡С‚РѕР±С‹ РІ
-            // СЃР»РµРґСѓСЋС‰РёР№ СЂР°Р· РІР·СЏС‚СЊ СЃРІРµР¶РёР№ РёР· Р±СЂР°СѓР·РµСЂР° РёР»Рё Р·Р°РїСЂРѕСЃРёС‚СЊ РЅРѕРІС‹Р№.
+            // Web-token мог истечь раньше срока: убираем его, чтобы в
+            // следующий раз взять свежий из браузера или запросить новый.
             if (!m_webToken.isEmpty())
                 setWebToken(QString());
             m_lastBrowserTokenAttempt = 0;
-            // РћРґРЅР° Р°РІС‚РѕРјР°С‚РёС‡РµСЃРєР°СЏ РїРѕРїС‹С‚РєР° РІРѕСЃСЃС‚Р°РЅРѕРІРёС‚СЊ РґРѕСЃС‚СѓРї: СЃРІРµР¶РёР№ С‚РѕРєРµРЅ
-            // РёР· Р±СЂР°СѓР·РµСЂР° (VK РѕР±РЅРѕРІР»СЏРµС‚ РµРіРѕ СЃР°Рј) РёР»Рё РѕР±РјРµРЅ cookies РЅР° РЅРѕРІС‹Р№.
+            // Одна автоматическая попытка восстановить доступ: свежий токен
+            // из браузера (VK обновляет его сам) или обмен cookies на новый.
             if (!m_searchAuthRetried) {
                 m_searchAuthRetried = true;
                 if (importBrowserToken() && webTokenValid()) {
@@ -791,35 +791,35 @@ void VkClient::handleSearchReply(QNetworkReply *reply, quint64 generation, bool 
                     return;
                 }
             }
-            setSearchError(tr("VK РѕС‚РєР»РѕРЅРёР» С‚РѕРєРµРЅ (web-token РјРѕРі РёСЃС‚РµС‡СЊ). "
-                              "РћР±РЅРѕРІРёС‚Рµ СЃС‚СЂР°РЅРёС†Сѓ vk.ru РІ Firefox/Zen Рё "
-                              "РїРѕРІС‚РѕСЂРёС‚Рµ РїРѕРёСЃРє вЂ” РїСЂРёР»РѕР¶РµРЅРёРµ РїРѕРґС…РІР°С‚РёС‚ "
-                              "СЃРІРµР¶РёР№ С‚РѕРєРµРЅ РёР· Р±СЂР°СѓР·РµСЂР°."));
+            setSearchError(tr("VK отклонил токен (web-token мог истечь). "
+                              "Обновите страницу vk.ru в Firefox/Zen и "
+                              "повторите поиск — приложение подхватит "
+                              "свежий токен из браузера."));
         } else if (code == 1114 || code == 28) {
             if (isAnonymousWebToken(m_webToken))
                 setWebToken(QString());
-            setSearchError(tr("Р­С‚Рѕ Р°РЅРѕРЅРёРјРЅС‹Р№ С‚РѕРєРµРЅ вЂ” VK РЅРµ СЂР°Р·СЂРµС€Р°РµС‚ СЃ РЅРёРј "
-                              "РїРѕРёСЃРє РјСѓР·С‹РєРё. РќСѓР¶РµРЅ РїРѕР»СЊР·РѕРІР°С‚РµР»СЊСЃРєРёР№ web-token: "
-                              "РЅР° vk.ru/music РѕС‚РєСЂРѕР№С‚Рµ Console Рё РІС‹РїРѕР»РЅРёС‚Рµ "
+            setSearchError(tr("Это анонимный токен — VK не разрешает с ним "
+                              "поиск музыки. Нужен пользовательский web-token: "
+                              "на vk.ru/music откройте Console и выполните "
                               "copy(localStorage['6287487:web_token:login:auth'])."));
         } else if (code == 3) {
-            setSearchError(tr("VK РѕС‚РєР»СЋС‡РёР» РїРѕРёСЃРє РјСѓР·С‹РєРё РґР»СЏ РѕР±С‹С‡РЅРѕРіРѕ С‚РѕРєРµРЅР°. "
-                              "РЈРєР°Р¶РёС‚Рµ РІ РЅР°СЃС‚СЂРѕР№РєР°С… Vk РїРѕР»СЊР·РѕРІР°С‚РµР»СЊСЃРєРёР№ "
-                              "web-token СЃ vk.ru."));
+            setSearchError(tr("VK отключил поиск музыки для обычного токена. "
+                              "Укажите в настройках Vk пользовательский "
+                              "web-token с vk.ru."));
         } else if (code == 15) {
-            setSearchError(tr("VK РЅРµ РґР°Р» РґРѕСЃС‚СѓРї Рє Р°СѓРґРёРѕ. РџСЂРѕРІРµСЂСЊС‚Рµ, С‡С‚Рѕ cookies "
-                              "p Рё remixsid РґРµР№СЃС‚РІСѓСЋС‰РёРµ Рё Р°РєРєР°СѓРЅС‚ Р·Р°Р»РѕРіРёРЅРµРЅ."));
+            setSearchError(tr("VK не дал доступ к аудио. Проверьте, что cookies "
+                              "p и remixsid действующие и аккаунт залогинен."));
         } else if (message.isEmpty()) {
-            setSearchError(tr("РћС€РёР±РєР° VK API (РєРѕРґ %1)").arg(code));
+            setSearchError(tr("Ошибка VK API (код %1)").arg(code));
         } else {
-            setSearchError(tr("РћС€РёР±РєР° VK API: %1 (РєРѕРґ %2)").arg(message).arg(code));
+            setSearchError(tr("Ошибка VK API: %1 (код %2)").arg(message).arg(code));
         }
         return;
     }
 
     const QJsonValue responseValue = root.value(QStringLiteral("response"));
     const QJsonObject response = responseValue.toObject();
-    // РќР° СЃР»СѓС‡Р°Р№ РЅРµСЃС‚Р°РЅРґР°СЂС‚РЅРѕРіРѕ РѕС‚РІРµС‚Р°: items РјРѕР¶РµС‚ Р»РµР¶Р°С‚СЊ РїСЂСЏРјРѕ РІ response.
+    // На случай нестандартного ответа: items может лежать прямо в response.
     const QJsonArray items = response.value(QStringLiteral("items")).toArray();
     const int count = response.value(QStringLiteral("count")).toInt();
 
@@ -836,7 +836,7 @@ void VkClient::handleSearchReply(QNetworkReply *reply, quint64 generation, bool 
         const qint64 ownerId = track.value(QStringLiteral("owner_id"))
                                    .toVariant().toLongLong();
 
-        // РўСЂРµРєРё Р±РµР· РїСЂСЏРјРѕР№ СЃСЃС‹Р»РєРё (РЅРµРґРѕСЃС‚СѓРїРЅС‹ РїРѕ Р»РёС†РµРЅР·РёРё/СЂРµРіРёРѕРЅСѓ) РїСЂРѕРїСѓСЃРєР°РµРј.
+        // Треки без прямой ссылки (недоступны по лицензии/региону) пропускаем.
         if (title.isEmpty() || mediaUrl.isEmpty())
             continue;
 
@@ -850,8 +850,8 @@ void VkClient::handleSearchReply(QNetworkReply *reply, quint64 generation, bool 
         Song song;
         song.title = title;
         song.artist = artist.isEmpty() ? QStringLiteral("VK") : artist;
-        // VK РѕС‚РґР°С‘С‚ РїСЂСЏРјСѓСЋ MP3-СЃСЃС‹Р»РєСѓ. Р•С‘ СЃСЂРѕРє Р¶РёР·РЅРё РѕРіСЂР°РЅРёС‡РµРЅ, РїРѕСЌС‚РѕРјСѓ
-        // РїР»РµРµСЂ Рё Р·Р°РіСЂСѓР·С‡РёРє РїРѕР»СѓС‡Р°СЋС‚ СЃРІРµР¶РёР№ Р°РґСЂРµСЃ СЃСЂР°Р·Сѓ РїРѕСЃР»Рµ РїРѕРёСЃРєР°.
+        // VK отдаёт прямую MP3-ссылку. Её срок жизни ограничен, поэтому
+        // плеер и загрузчик получают свежий адрес сразу после поиска.
         song.source = mediaUrl;
         song.downloadSource = mediaUrl;
         if (id > 0)
@@ -871,7 +871,7 @@ void VkClient::handleSearchReply(QNetworkReply *reply, quint64 generation, bool 
     }
 
     setTotalResults(count);
-    // Р•СЃР»Рё СЃРµСЂРІРµСЂ РІРµСЂРЅСѓР» РїСѓСЃС‚СѓСЋ СЃС‚СЂР°РЅРёС†Сѓ РёР»Рё СѓР¶Рµ РѕС‚РґР°Р» РІСЃС‘, РґРѕРіСЂСѓР¶Р°С‚СЊ РЅРµС‡РµРіРѕ.
+    // Если сервер вернул пустую страницу или уже отдал всё, догружать нечего.
     setHasMoreResults(!items.isEmpty() && count > 0 && m_searchOffset < count);
 }
 
@@ -897,8 +897,8 @@ void VkClient::playSearchResult(int index)
     if (index < 0 || index >= m_searchSongs.size())
         return;
 
-    // Р РµР·СѓР»СЊС‚Р°С‚С‹ РїРѕРёСЃРєР° СЃС‚Р°РЅРѕРІСЏС‚СЃСЏ РѕС‡РµСЂРµРґСЊСЋ РІРѕСЃРїСЂРѕРёР·РІРµРґРµРЅРёСЏ, РїРѕРєР°
-    // РїРѕР»СЊР·РѕРІР°С‚РµР»СЊ РЅРµ РІРµСЂРЅС‘С‚СЃСЏ Рє Р»РѕРєР°Р»СЊРЅРѕР№ Р±РёР±Р»РёРѕС‚РµРєРµ.
+    // Результаты поиска становятся очередью воспроизведения, пока
+    // пользователь не вернётся к локальной библиотеке.
     setActive(true);
     m_pendingFailureSource.clear();
     emit searchPlaybackRequested(m_searchSongs, index);
@@ -925,8 +925,8 @@ QString VkClient::audiosKeyForSource(const QString &source) const
     if (!key.startsWith(QStringLiteral("vk:")))
         return {};
 
-    // downloadKey РёРјРµРµС‚ РІРёРґ В«vk:<owner_id>_<audio_id>В» вЂ” СЂРѕРІРЅРѕ С‚Рѕ, С‡С‚Рѕ
-    // РїСЂРёРЅРёРјР°РµС‚ РїР°СЂР°РјРµС‚СЂ audios Сѓ audio.getById.
+    // downloadKey имеет вид «vk:<owner_id>_<audio_id>» — ровно то, что
+    // принимает параметр audios у audio.getById.
     const QString ids = key.mid(3);
     const QStringList parts = ids.split(QLatin1Char('_'));
     if (parts.size() != 2 || parts.at(0).isEmpty() || parts.at(1).isEmpty())
@@ -943,10 +943,10 @@ void VkClient::refreshTrackUrl(const QString &source)
         return;
     }
 
-    // РќРµ С‡Р°С‰Рµ РѕРґРЅРѕР№ РїРѕРїС‹С‚РєРё РІ РјРёРЅСѓС‚Сѓ РЅР° С‚СЂРµРє. РљР»СЋС‡ вЂ” СЃС‚Р°Р±РёР»СЊРЅС‹Р№ id С‚СЂРµРєР°,
-    // Р° РЅРµ СЃСЃС‹Р»РєР°: РєР°Р¶РґР°СЏ РїРѕРїС‹С‚РєР° РїСЂРёРЅРѕСЃРёС‚ РЅРѕРІСѓСЋ РїРѕРґРїРёСЃР°РЅРЅСѓСЋ СЃСЃС‹Р»РєСѓ, Рё
-    // РїСЂРёРІСЏР·РєР° Рє Р°РґСЂРµСЃСѓ РїРѕР·РІРѕР»РёР»Р° Р±С‹ РїРѕРІС‚РѕСЂСЏС‚СЊ Р·Р°РїСЂРѕСЃ Р±РµСЃРєРѕРЅРµС‡РЅРѕ, РµСЃР»Рё
-    // С‚СЂРµРє РЅРµ РѕС‚РєСЂС‹РІР°РµС‚СЃСЏ РїРѕ РґСЂСѓРіРѕР№ РїСЂРёС‡РёРЅРµ.
+    // Не чаще одной попытки в минуту на трек. Ключ — стабильный id трека,
+    // а не ссылка: каждая попытка приносит новую подписанную ссылку, и
+    // привязка к адресу позволила бы повторять запрос бесконечно, если
+    // трек не открывается по другой причине.
     const qint64 now = QDateTime::currentSecsSinceEpoch();
     const auto previous = m_trackUrlRefreshedAt.constFind(audios);
     if (previous != m_trackUrlRefreshedAt.constEnd()
@@ -972,8 +972,8 @@ void VkClient::requestTrackUrl(const QString &source, bool retriedAfterAuth)
         haveWebToken = importBrowserToken() && webTokenValid();
 
     if (!haveWebToken) {
-        // РџСЂРёС‡РёРЅР°, РїРѕ РєРѕС‚РѕСЂРѕР№ РїСЂРёС€Р»РѕСЃСЊ РёРґС‚Рё С‡РµСЂРµР· access_token: РѕР±С‹С‡РЅРѕ СЌС‚Рѕ
-        // РёСЃС‚С‘РєС€РёР№ web-С‚РѕРєРµРЅ (РµРіРѕ РѕР±РЅРѕРІР»СЏРµС‚ С‚РѕР»СЊРєРѕ Р±СЂР°СѓР·РµСЂ РЅР° vk.ru).
+        // Причина, по которой пришлось идти через access_token: обычно это
+        // истёкший web-токен (его обновляет только браузер на vk.ru).
         logPlaybackIssue(
                 QStringLiteral("vk refresh: web token unavailable (%1), "
                                "using access token")
@@ -1066,7 +1066,7 @@ void VkClient::handleTrackUrlReply(QNetworkReply *reply, const QString &source,
                         .arg(code)
                         .arg(error.value(QStringLiteral("error_msg")).toString()));
         if (code == 5 && !retriedAfterAuth) {
-            // РўРѕРєРµРЅ РјРѕРі РёСЃС‚РµС‡СЊ: РїСЂРѕР±СѓРµРј РѕРґРёРЅ СЂР°Р· РІР·СЏС‚СЊ СЃРІРµР¶РёР№ Рё РїРѕРІС‚РѕСЂРёС‚СЊ.
+            // Токен мог истечь: пробуем один раз взять свежий и повторить.
             if (!m_webToken.isEmpty())
                 setWebToken(QString());
             m_lastBrowserTokenAttempt = 0;
@@ -1108,8 +1108,8 @@ void VkClient::handleTrackUrlReply(QNetworkReply *reply, const QString &source,
     m_searchSongs[index] = song;
     m_searchResults.replaceSource(source, song);
 
-    // РџРѕРІС‚РѕСЂРЅРѕ Р·Р°РїСѓСЃРєР°РµРј С‚СЂРµРє С‚РѕР»СЊРєРѕ РµСЃР»Рё РїРѕР»СЊР·РѕРІР°С‚РµР»СЊ РІСЃС‘ РµС‰С‘ СЃР»СѓС€Р°РµС‚
-    // РёРјРµРЅРЅРѕ РµРіРѕ: Р·Р° РІСЂРµРјСЏ Р·Р°РїСЂРѕСЃР° РѕРЅ РјРѕРі РІС‹Р±СЂР°С‚СЊ РґСЂСѓРіРѕР№.
+    // Повторно запускаем трек только если пользователь всё ещё слушает
+    // именно его: за время запроса он мог выбрать другой.
     const bool restart = source == m_pendingFailureSource && m_active;
     logPlaybackIssue(QStringLiteral("vk refresh: got new url (%1), active=%2 restart=%3")
                              .arg(QUrl(url).host())

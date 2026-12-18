@@ -73,8 +73,8 @@ qt_add_executable(appSomeSic
     vkclient.h
 )
 
-# soundcloudclient.* СѓР¶Рµ РІС…РѕРґРёС‚ РІ qt_add_executable РІС‹С€Рµ; РїРѕРІС‚РѕСЂСЏС‚СЊ РµРіРѕ
-# РІ SOURCES QML-РјРѕРґСѓР»СЏ РЅРµ РЅСѓР¶РЅРѕ (РёРЅР°С‡Рµ С„Р°Р№Р» РєРѕРјРїРёР»РёСЂСѓРµС‚СЃСЏ РґРІР°Р¶РґС‹).
+# soundcloudclient.* уже входит в qt_add_executable выше; повторять его
+# в SOURCES QML-модуля не нужно (иначе файл компилируется дважды).
 qt_add_qml_module(appSomeSic
     URI SomeSic
     VERSION 1.0
@@ -133,7 +133,7 @@ if(ANDROID)
 endif()
 
 if(WIN32)
-    # РЎР»СѓС€Р°С‚РµР»СЊ СЃРёСЃС‚РµРјРЅС‹С… СѓРІРµРґРѕРјР»РµРЅРёР№ Рѕ СЃРјРµРЅРµ СѓСЃС‚СЂРѕР№СЃС‚РІР° РІС‹РІРѕРґР° (COM).
+    # Слушатель системных уведомлений о смене устройства вывода (COM).
     target_link_libraries(appSomeSic PRIVATE ole32)
 endif()
 
