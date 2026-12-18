@@ -4,6 +4,7 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.KeyEvent;
 
 import org.qtproject.qt.android.bindings.QtActivity;
 
@@ -41,6 +42,44 @@ public class SomeSicActivity extends QtActivity
         super.onDestroy();
         if (instance == this)
             instance = null;
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event)
+    {
+        // System/hardware Back must never finish the activity: Qt would otherwise
+        // forward the key to QML or let the default Activity handling close the app.
+        // Consuming it here and moving the task to the background keeps the Qt event
+        // loop and PlaybackService running, so the current track keeps playing.
+        if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
+            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled())
+                moveToBackground();
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override
+    public void onBackPressed()
+    {
+        // Fallback for devices/ROMs that deliver Back straight to onBackPressed()
+        // without going through dispatchKeyEvent().
+        moveToBackground();
+    }
+
+    private void moveToBackground()
+    {
+        // With nonRoot=true this also works when the activity is not the task root.
+        // The activity is not finished: it stays in the task and the playback
+        // service remains in the foreground.
+        if (moveTaskToBack(true))
+            return;
+
+        // Last resort on unusual launchers: emulate Home instead of closing the app.
+        final Intent home = new Intent(Intent.ACTION_MAIN);
+        home.addCategory(Intent.CATEGORY_HOME);
+        home.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        startActivity(home);
     }
 
     public static void setPlaybackActive(boolean active)

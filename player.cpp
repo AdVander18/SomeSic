@@ -1496,49 +1496,14 @@ void Player::flushListeningTime()
 void Player::handleMediaAction(const QString &action)
 {
     const QString a = action.trimmed().toLower();
+    const bool isPlaying = m_player.playbackState() == QMediaPlayer::PlayingState;
     if (a == QStringLiteral("play")) {
-        play();
-    } else if (a == QStringLiteral("pause") || a == QStringLiteral("toggle")) {
-        togglePlayPause();
-    } else if (a == QStringLiteral("next")) {
-        playNext();
-    } else if (a == QStringLiteral("previous") || a == QStringLiteral("prev")) {
-        playPrevious();
-    } else if (a == QStringLiteral("stop")) {
-        stop();
-    }
-}
-
-void Player::syncSystemMediaControls()
-{
-#ifdef Q_OS_ANDROID
-    if (QNativeInterface::QAndroidApplication::sdkVersion() < 21)
-        return;
-
-    const bool active = !m_source.isEmpty();
-    const bool playing = m_player.playbackState() == QMediaPlayer::PlayingState;
-    const QString title = m_title.isEmpty() ? QStringLiteral("SomeSic") : m_title;
-    const QString artist = m_artist;
-
-    QJniObject::callStaticMethod<void>(
-            "org/somesic/SomeSicActivity",
-            "setPlaybackState",
-            "(ZLjava/lang/String;Ljava/lang/String;Z)V",
-            active,
-            QJniObject::fromString(title).object<jstring>(),
-            QJniObject::fromString(artist).object<jstring>(),
-            playing);
-#else
-    Q_UNUSED(this);
-#endif
-}
-
-void Player::handleMediaAction(const QString &action)
-{
-    const QString a = action.trimmed().toLower();
-    if (a == QStringLiteral("play")) {
-        play();
-    } else if (a == QStringLiteral("pause") || a == QStringLiteral("toggle")) {
+        if (!isPlaying)
+            togglePlayPause();
+    } else if (a == QStringLiteral("pause")) {
+        if (isPlaying)
+            togglePlayPause();
+    } else if (a == QStringLiteral("toggle")) {
         togglePlayPause();
     } else if (a == QStringLiteral("next")) {
         playNext();
