@@ -1376,7 +1376,7 @@ function setSearchOpen(open) {
                                     Label {
                                         Layout.fillWidth: true
                                         Layout.minimumWidth: 0
-                                        text: qsTr("Треков: %1")
+                                        text: qsTr("Песен: %1")
                                               .arg(statsPage.listeningValue("soundcloudSongs"))
                                         color: window.themeMutedText
                                         font.pixelSize: 11
@@ -1399,7 +1399,97 @@ function setSearchOpen(open) {
                                     spacing: 2
 
                                     Label {
-                                        text: qsTr("Воспроизведение")
+                                        text: qsTr("VK")
+                                        font.bold: true
+                                        font.pixelSize: 13
+                                    }
+                                    Label {
+                                        text: qsTr("Прослушиваний: %1")
+                                              .arg(statsPage.listeningValue("vkPlays"))
+                                        font.pixelSize: 16
+                                        font.bold: true
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
+                                        text: window.formatDuration(
+                                                  statsPage.listeningValue("vkMilliseconds"))
+                                        color: window.themeMutedText
+                                        font.pixelSize: 11
+                                        elide: Text.ElideRight
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
+                                        text: qsTr("Песен: %1")
+                                              .arg(statsPage.listeningValue("vkSongs"))
+                                        color: window.themeMutedText
+                                        font.pixelSize: 11
+                                        elide: Text.ElideRight
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 96
+                                radius: 8
+                                color: window.themeCard
+                                border.color: window.themeBorder
+                                border.width: 1
+
+                                ColumnLayout {
+                                    anchors.fill: parent
+                                    anchors.margins: 10
+                                    spacing: 2
+
+                                    Label {
+                                        text: qsTr("Spotify")
+                                        font.bold: true
+                                        font.pixelSize: 13
+                                    }
+                                    Label {
+                                        text: qsTr("Прослушиваний: %1")
+                                              .arg(statsPage.listeningValue("spotifyPlays"))
+                                        font.pixelSize: 16
+                                        font.bold: true
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
+                                        text: window.formatDuration(
+                                                  statsPage.listeningValue("spotifyMilliseconds"))
+                                        color: window.themeMutedText
+                                        font.pixelSize: 11
+                                        elide: Text.ElideRight
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
+                                        text: qsTr("Песен: %1")
+                                              .arg(statsPage.listeningValue("spotifySongs"))
+                                        color: window.themeMutedText
+                                        font.pixelSize: 11
+                                        elide: Text.ElideRight
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 96
+                                radius: 8
+                                color: window.themeCard
+                                border.color: window.themeBorder
+                                border.width: 1
+
+                                ColumnLayout {
+                                    anchors.fill: parent
+                                    anchors.margins: 10
+                                    spacing: 2
+
+                                    Label {
+                                        text: qsTr("Локальная библиотека")
                                         font.bold: true
                                         font.pixelSize: 13
                                     }
@@ -1421,7 +1511,7 @@ function setSearchOpen(open) {
                                     Label {
                                         Layout.fillWidth: true
                                         Layout.minimumWidth: 0
-                                        text: qsTr("Треков: %1")
+                                        text: qsTr("Песен: %1")
                                               .arg(statsPage.listeningValue("localSongs"))
                                         color: window.themeMutedText
                                         font.pixelSize: 11
@@ -1430,7 +1520,6 @@ function setSearchOpen(open) {
                                 }
                             }
                         }
-
                         Rectangle {
                             Layout.fillWidth: true
                             Layout.preferredHeight: allTimeTopArtistLayout.implicitHeight + 20
@@ -2527,7 +2616,79 @@ function setSearchOpen(open) {
                                         spacing: 2
 
                                         Label {
-                                            text: qsTr("Воспроизведение")
+                                            text: qsTr("VK")
+                                            font.bold: true
+                                            font.pixelSize: 13
+                                        }
+                                        Label {
+                                            text: qsTr("Прослушиваний: %1")
+                                                  .arg(yearStatsPage.value("vkPlays"))
+                                            font.pixelSize: 16
+                                            font.bold: true
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
+                                            text: window.formatDuration(
+                                                      yearStatsPage.value("vkMilliseconds"))
+                                            color: window.themeMutedText
+                                            font.pixelSize: 11
+                                            elide: Text.ElideRight
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 92
+                                    radius: 8
+                                    color: window.themeCard
+                                    border.color: window.themeBorder
+                                    border.width: 1
+
+                                    ColumnLayout {
+                                        anchors.fill: parent
+                                        anchors.margins: 10
+                                        spacing: 2
+
+                                        Label {
+                                            text: qsTr("Spotify")
+                                            font.bold: true
+                                            font.pixelSize: 13
+                                        }
+                                        Label {
+                                            text: qsTr("Прослушиваний: %1")
+                                                  .arg(yearStatsPage.value("spotifyPlays"))
+                                            font.pixelSize: 16
+                                            font.bold: true
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
+                                            text: window.formatDuration(
+                                                      yearStatsPage.value("spotifyMilliseconds"))
+                                            color: window.themeMutedText
+                                            font.pixelSize: 11
+                                            elide: Text.ElideRight
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 92
+                                    radius: 8
+                                    color: window.themeCard
+                                    border.color: window.themeBorder
+                                    border.width: 1
+
+                                    ColumnLayout {
+                                        anchors.fill: parent
+                                        anchors.margins: 10
+                                        spacing: 2
+
+                                        Label {
+                                            text: qsTr("Локальная библиотека")
                                             font.bold: true
                                             font.pixelSize: 13
                                         }
@@ -2549,7 +2710,6 @@ function setSearchOpen(open) {
                                     }
                                 }
                             }
-
                             Rectangle {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: favoriteArtistLayout.implicitHeight + 20
@@ -2739,7 +2899,7 @@ function setSearchOpen(open) {
                                                 elide: Text.ElideRight
                                             }
                                             Label {
-                                                text: qsTr("%1 %2")
+                                                text: qsTr("%1  %2")
                                                       .arg(modelData.plays)
                                                       .arg(window.formatDuration(modelData.milliseconds))
                                                 color: window.themeMutedText
@@ -2750,6 +2910,101 @@ function setSearchOpen(open) {
                                 }
                             }
 
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: topVkLayout.implicitHeight + 20
+                                visible: topVkRepeater.count > 0
+                                radius: 8
+                                color: window.themeCard
+                                border.color: window.themeBorder
+                                border.width: 1
+
+                                ColumnLayout {
+                                    id: topVkLayout
+                                    anchors.fill: parent
+                                    anchors.margins: 10
+                                    spacing: 6
+
+                                    Label {
+                                        text: qsTr("Топ VK песен")
+                                        color: window.themeMutedText
+                                        font.pixelSize: 12
+                                    }
+
+                                    Repeater {
+                                        id: topVkRepeater
+                                        model: yearStatsPage.value("topVkSongs")
+
+                                        delegate: RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 8
+
+                                            Label {
+                                                Layout.fillWidth: true
+                                                Layout.minimumWidth: 0
+                                                text: modelData.title + " — " + modelData.artist
+                                                font.pixelSize: 13
+                                                elide: Text.ElideRight
+                                            }
+                                            Label {
+                                                text: qsTr("%1  %2")
+                                                      .arg(modelData.plays)
+                                                      .arg(window.formatDuration(modelData.milliseconds))
+                                                color: window.themeMutedText
+                                                font.pixelSize: 12
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: topSpotifyLayout.implicitHeight + 20
+                                visible: topSpotifyRepeater.count > 0
+                                radius: 8
+                                color: window.themeCard
+                                border.color: window.themeBorder
+                                border.width: 1
+
+                                ColumnLayout {
+                                    id: topSpotifyLayout
+                                    anchors.fill: parent
+                                    anchors.margins: 10
+                                    spacing: 6
+
+                                    Label {
+                                        text: qsTr("Топ Spotify песен")
+                                        color: window.themeMutedText
+                                        font.pixelSize: 12
+                                    }
+
+                                    Repeater {
+                                        id: topSpotifyRepeater
+                                        model: yearStatsPage.value("topSpotifySongs")
+
+                                        delegate: RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 8
+
+                                            Label {
+                                                Layout.fillWidth: true
+                                                Layout.minimumWidth: 0
+                                                text: modelData.title + " — " + modelData.artist
+                                                font.pixelSize: 13
+                                                elide: Text.ElideRight
+                                            }
+                                            Label {
+                                                text: qsTr("%1  %2")
+                                                      .arg(modelData.plays)
+                                                      .arg(window.formatDuration(modelData.milliseconds))
+                                                color: window.themeMutedText
+                                                font.pixelSize: 12
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             Rectangle {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: topSongsLayout.implicitHeight + 20
