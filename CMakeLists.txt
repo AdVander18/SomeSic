@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.21)
+﻿cmake_minimum_required(VERSION 3.21)
 
 project(SomeSic VERSION 0.1 LANGUAGES CXX)
 
@@ -6,8 +6,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-find_package(Qt6 REQUIRED COMPONENTS Quick Concurrent Multimedia)
-find_package(Qt6 REQUIRED COMPONENTS Quick Concurrent Multimedia Network)
+find_package(Qt6 REQUIRED COMPONENTS Quick Concurrent Multimedia Network Sql)
 if(NOT ANDROID)
     find_package(Qt6 REQUIRED COMPONENTS Widgets)
 endif()
@@ -23,15 +22,15 @@ set(BUILD_TESTING OFF CACHE BOOL "Do not build tests" FORCE)
 set(BUILD_EXAMPLES OFF CACHE BOOL "Do not build examples" FORCE)
 set(BUILD_BINDINGS OFF CACHE BOOL "Do not build language bindings" FORCE)
 set(WITH_ZLIB OFF CACHE BOOL "Do not require zlib" FORCE)
-set(WITH_APE OFF CACHE BOOL "Only MP3 and FLAC are needed" FORCE)
-set(WITH_ASF OFF CACHE BOOL "Only MP3 and FLAC are needed" FORCE)
-set(WITH_DSF OFF CACHE BOOL "Only MP3 and FLAC are needed" FORCE)
-set(WITH_MATROSKA OFF CACHE BOOL "Only MP3 and FLAC are needed" FORCE)
-set(WITH_MOD OFF CACHE BOOL "Only MP3 and FLAC are needed" FORCE)
-set(WITH_MP4 OFF CACHE BOOL "Only MP3 and FLAC are needed" FORCE)
-set(WITH_RIFF OFF CACHE BOOL "Only MP3 and FLAC are needed" FORCE)
-set(WITH_SHORTEN OFF CACHE BOOL "Only MP3 and FLAC are needed" FORCE)
-set(WITH_TRUEAUDIO OFF CACHE BOOL "Only MP3 and FLAC are needed" FORCE)
+set(WITH_APE OFF CACHE BOOL "Only MP3, FLAC and M4A are needed" FORCE)
+set(WITH_ASF OFF CACHE BOOL "Only MP3, FLAC and M4A are needed" FORCE)
+set(WITH_DSF OFF CACHE BOOL "Only MP3, FLAC and M4A are needed" FORCE)
+set(WITH_MATROSKA OFF CACHE BOOL "Only MP3, FLAC and M4A are needed" FORCE)
+set(WITH_MOD OFF CACHE BOOL "Only MP3, FLAC and M4A are needed" FORCE)
+set(WITH_MP4 ON CACHE BOOL "Required for M4A support" FORCE)
+set(WITH_RIFF OFF CACHE BOOL "Only MP3, FLAC and M4A are needed" FORCE)
+set(WITH_SHORTEN OFF CACHE BOOL "Only MP3, FLAC and M4A are needed" FORCE)
+set(WITH_TRUEAUDIO OFF CACHE BOOL "Only MP3, FLAC and M4A are needed" FORCE)
 set(WITH_VORBIS ON CACHE BOOL "Required for FLAC support" FORCE)
 
 FetchContent_Declare(taglib
@@ -41,8 +40,23 @@ FetchContent_Declare(taglib
 )
 FetchContent_MakeAvailable(taglib)
 
+# Android: Qt ships the OpenSSL TLS backend plugin, but not the OpenSSL
+# libraries themselves. Without them every HTTPS request fails at runtime with
+# "TLS initialization failed" (SoundCloud/VK API). Bundle OpenSSL via KDAB's
+# android_openssl scripts (pinned commit; provides libssl/libcrypto for Qt 6.5+).
+if(ANDROID)
+    FetchContent_Declare(android_openssl
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+        URL https://github.com/KDAB/android_openssl/archive/b71f1470962019bd89534a2919f5925f93bc5779.zip
+    )
+    FetchContent_MakeAvailable(android_openssl)
+    include(${android_openssl_SOURCE_DIR}/android_openssl.cmake)
+endif()
+
 qt_add_executable(appSomeSic
     main.cpp
+    downloadmanager.cpp
+    downloadmanager.h
     listeningstats.cpp
     listeningstats.h
     musiclibrary.cpp
@@ -53,22 +67,28 @@ qt_add_executable(appSomeSic
     player.h
     soundcloudclient.cpp
     soundcloudclient.h
+    spotifyclient.cpp
+    spotifyclient.h
+    vkclient.cpp
+    vkclient.h
 )
 
+# soundcloudclient.* СѓР¶Рµ РІС…РѕРґРёС‚ РІ qt_add_executable РІС‹С€Рµ; РїРѕРІС‚РѕСЂСЏС‚СЊ РµРіРѕ
+# РІ SOURCES QML-РјРѕРґСѓР»СЏ РЅРµ РЅСѓР¶РЅРѕ (РёРЅР°С‡Рµ С„Р°Р№Р» РєРѕРјРїРёР»РёСЂСѓРµС‚СЃСЏ РґРІР°Р¶РґС‹).
 qt_add_qml_module(appSomeSic
     URI SomeSic
     VERSION 1.0
     QML_FILES
         Main.qml
-        SOURCES soundcloudclient.h
-        SOURCES soundcloudclient.cpp
 )
 
 if(ANDROID)
     target_sources(appSomeSic PRIVATE
         android/AndroidManifest.xml
         android/src/org/somesic/SafScanner.java
+        android/src/org/somesic/SafWriter.java
         android/src/org/somesic/SomeSicActivity.java
+        android/src/org/somesic/VkLoginActivity.java
     )
     set_property(TARGET appSomeSic APPEND PROPERTY QT_ANDROID_PACKAGE_SOURCE_DIR
                  ${CMAKE_CURRENT_SOURCE_DIR}/android)
@@ -90,6 +110,7 @@ target_include_directories(appSomeSic PRIVATE
     ${taglib_SOURCE_DIR}/taglib/ogg/speex
     ${taglib_SOURCE_DIR}/taglib/ogg/opus
     ${taglib_SOURCE_DIR}/taglib/flac
+    ${taglib_SOURCE_DIR}/taglib/mp4
     ${taglib_BINARY_DIR}
 )
 
@@ -98,11 +119,21 @@ target_link_libraries(appSomeSic PRIVATE
     Qt6::Concurrent
     Qt6::Multimedia
     Qt6::Network
+    Qt6::Sql
     tag
 )
 
 if(NOT ANDROID)
     target_link_libraries(appSomeSic PRIVATE Qt6::Widgets)
+endif()
+
+if(ANDROID)
+    add_android_openssl_libraries(appSomeSic)
+endif()
+
+if(WIN32)
+    # РЎР»СѓС€Р°С‚РµР»СЊ СЃРёСЃС‚РµРјРЅС‹С… СѓРІРµРґРѕРјР»РµРЅРёР№ Рѕ СЃРјРµРЅРµ СѓСЃС‚СЂРѕР№СЃС‚РІР° РІС‹РІРѕРґР° (COM).
+    target_link_libraries(appSomeSic PRIVATE ole32)
 endif()
 
 if(MSVC)
@@ -124,3 +155,4 @@ install(TARGETS appSomeSic
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
+
