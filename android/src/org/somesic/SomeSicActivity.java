@@ -9,10 +9,16 @@ import org.qtproject.qt.android.bindings.QtActivity;
 public class SomeSicActivity extends QtActivity
 {
     private static final int REQUEST_OPEN_DOCUMENT_TREE = 1001;
+    private static final int REQUEST_OPEN_DOCUMENT_TREE_DOWNLOAD = 1002;
+    private static final int REQUEST_VK_LOGIN = 1003;
 
     private static SomeSicActivity instance;
 
     static native void nativeOnFolderPicked(String uri);
+
+    static native void nativeOnDownloadFolderPicked(String uri);
+
+    static native void nativeOnVkTokenReceived(String token);
 
     @Override
     public void onCreate(Bundle savedInstanceState)
@@ -31,6 +37,29 @@ public class SomeSicActivity extends QtActivity
 
     public static void pickFolder()
     {
+        startTreePicker(REQUEST_OPEN_DOCUMENT_TREE);
+    }
+
+    public static void pickDownloadFolder()
+    {
+        startTreePicker(REQUEST_OPEN_DOCUMENT_TREE_DOWNLOAD);
+    }
+
+    public static boolean startVkLogin()
+    {
+        final SomeSicActivity activity = instance;
+        if (activity == null)
+            return false;
+
+        activity.runOnUiThread(() -> {
+            final Intent intent = new Intent(activity, VkLoginActivity.class);
+            activity.startActivityForResult(intent, REQUEST_VK_LOGIN);
+        });
+        return true;
+    }
+
+    private static void startTreePicker(int requestCode)
+    {
         final SomeSicActivity activity = instance;
         if (activity == null)
             return;
@@ -38,9 +67,10 @@ public class SomeSicActivity extends QtActivity
         activity.runOnUiThread(() -> {
             final Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                     | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
                     | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
-            activity.startActivityForResult(intent, REQUEST_OPEN_DOCUMENT_TREE);
+            activity.startActivityForResult(intent, requestCode);
         });
     }
 
@@ -49,24 +79,45 @@ public class SomeSicActivity extends QtActivity
     {
         super.onActivityResult(requestCode, resultCode, data);
 
-        if (requestCode != REQUEST_OPEN_DOCUMENT_TREE)
+        if (requestCode == REQUEST_VK_LOGIN) {
+            if (resultCode == RESULT_OK && data != null) {
+                final String token = data.getStringExtra(VkLoginActivity.EXTRA_TOKEN);
+                nativeOnVkTokenReceived(token == null ? "" : token);
+            } else {
+                nativeOnVkTokenReceived("");
+            }
             return;
+        }
+
+        if (requestCode != REQUEST_OPEN_DOCUMENT_TREE
+                && requestCode != REQUEST_OPEN_DOCUMENT_TREE_DOWNLOAD) {
+            return;
+        }
+
+        final boolean downloadFolder = requestCode == REQUEST_OPEN_DOCUMENT_TREE_DOWNLOAD;
+        final int permissionFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION
+                | (downloadFolder ? Intent.FLAG_GRANT_WRITE_URI_PERMISSION : 0);
 
         if (resultCode == RESULT_OK && data != null) {
             final Uri uri = data.getData();
             if (uri != null) {
                 try {
-                    getContentResolver().takePersistableUriPermission(
-                            uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    getContentResolver().takePersistableUriPermission(uri, permissionFlags);
                 } catch (SecurityException ignored) {
                     // Some providers do not grant persistable access; the URI
                     // is still usable for this session.
                 }
-                nativeOnFolderPicked(uri.toString());
+                if (downloadFolder)
+                    nativeOnDownloadFolderPicked(uri.toString());
+                else
+                    nativeOnFolderPicked(uri.toString());
                 return;
             }
         }
 
-        nativeOnFolderPicked("");
+        if (downloadFolder)
+            nativeOnDownloadFolderPicked("");
+        else
+            nativeOnFolderPicked("");
     }
 }

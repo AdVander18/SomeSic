@@ -20,6 +20,14 @@ public final class SafScanner
 {
     private static final String TAG = "SomeSic";
 
+    /**
+     * Upper bound for the in-memory fallback. A FLAC file can be hundreds of
+     * megabytes, and reading it fully into a byte array would risk an
+     * OutOfMemoryError on a phone. Larger files are skipped here (their title
+     * falls back to the file name) instead of crashing the scanner.
+     */
+    private static final int MAX_FALLBACK_BYTES = 24 * 1024 * 1024;
+
     private SafScanner()
     {
     }
@@ -71,7 +79,8 @@ public final class SafScanner
                     walk(context, treeUri, documentId, result);
                 } else if (displayName != null) {
                     final String lowerName = displayName.toLowerCase(Locale.ROOT);
-                    if (lowerName.endsWith(".mp3") || lowerName.endsWith(".flac")) {
+                    if (lowerName.endsWith(".mp3") || lowerName.endsWith(".flac")
+                            || lowerName.endsWith(".m4a")) {
                         final Uri documentUri =
                                 DocumentsContract.buildDocumentUriUsingTree(treeUri, documentId);
                         result.add(documentUri.toString());
@@ -123,14 +132,19 @@ public final class SafScanner
     {
         try (InputStream input = context.getContentResolver()
                      .openInputStream(Uri.parse(uriString));
-             ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+             ByteArrayOutputStream output = new ByteArrayOutputStream(256 * 1024)) {
             if (input == null)
                 return new byte[0];
 
             final byte[] buffer = new byte[64 * 1024];
             int read;
-            while ((read = input.read(buffer)) != -1)
+            while ((read = input.read(buffer)) != -1) {
+                if (output.size() + read > MAX_FALLBACK_BYTES) {
+                    Log.w(TAG, "File too large for tag fallback, skipped: " + uriString);
+                    return new byte[0];
+                }
                 output.write(buffer, 0, read);
+            }
 
             return output.toByteArray();
         } catch (Throwable t) {
