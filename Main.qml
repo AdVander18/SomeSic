@@ -1,5 +1,5 @@
-import QtQuick
-import QtQuick.Controls
+﻿import QtQuick
+import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
 ApplicationWindow {
@@ -12,7 +12,90 @@ ApplicationWindow {
     title: qsTr("SomeSic")
 
     // Состояние выдвижной панели поиска.
+    // ??+?'????? ??'>?? '??, ? ??'??? >'? (window.palette)
+    //  ???>?????? ?>? ??'>???  ''????? ?? '>"??.
+    readonly property bool darkTheme: Application.styleHints.colorScheme === Qt.ColorScheme.Dark
+
+    readonly property color themeBackground: darkTheme ? "#14161a" : "#f4f5f7"
+    readonly property color themeCard: darkTheme ? "#20242a" : "#ffffff"
+    readonly property color themeBorder: darkTheme ? "#3a404a" : "#d7dbe1"
+    readonly property color themeText: darkTheme ? "#eef1f5" : "#16181c"
+    readonly property color themeMutedText: darkTheme ? "#a9b2be" : "#5c6472"
+    readonly property color themeAccent: darkTheme ? "#6ea8fe" : "#255bd1"
+    readonly property color themeOnAccent: darkTheme ? "#0e1420" : "#ffffff"
+    readonly property color themeError: darkTheme ? "#ff9d90" : "#c0392b"
+
+    color: themeBackground
+
+    palette.window: themeBackground
+    palette.windowText: themeText
+    palette.base: darkTheme ? "#191d22" : "#ffffff"
+    palette.alternateBase: darkTheme ? "#1b1f24" : "#eef0f3"
+    palette.text: themeText
+    palette.placeholderText: themeMutedText
+    palette.button: darkTheme ? "#272c33" : "#e9ebef"
+    palette.buttonText: themeText
+    palette.brightText: "#ffffff"
+    palette.highlight: themeAccent
+    palette.highlightedText: themeOnAccent
+    palette.light: darkTheme ? "#2b3139" : "#ffffff"
+    palette.midlight: darkTheme ? "#2f353d" : "#e3e6eb"
+    palette.mid: darkTheme ? "#8b93a1" : "#8b929e"
+    palette.dark: darkTheme ? "#3f6cb5" : "#3b4250"
+    palette.shadow: "#000000"
+    palette.link: themeAccent
+    palette.linkVisited: themeAccent
+    palette.toolTipBase: themeCard
+    palette.toolTipText: themeText
+
+    // Состояние выдвижной панели поиска.
     property bool searchOpen: false
+
+    // Состояние выдвижной панели поиска.
+    property bool sourceListOpen: false
+
+    // Состояние выдвижной панели поиска.
+    property bool soundCloudSearchEnabled: false
+
+    // Spotify search source (preview URLs, like VK/SC search/play/download).
+    property bool spotifySearchEnabled: false
+
+    // Состояние выдвижной панели поиска.
+    property bool vkSearchEnabled: false
+
+    // Состояние выдвижной панели поиска.
+    readonly property bool searchQueryActive: searchField.text.trim().length > 0
+
+    // Состояние выдвижной панели поиска.
+    readonly property bool soundCloudSearchActive:
+        soundCloudSearchEnabled && searchQueryActive
+
+    readonly property bool spotifySearchActive:
+        spotifySearchEnabled && searchQueryActive
+
+    readonly property bool vkSearchActive: vkSearchEnabled && searchQueryActive
+
+    // Состояние выдвижной панели поиска.
+    readonly property bool remoteSearchActive:
+        soundCloudSearchActive || spotifySearchActive || vkSearchActive
+
+    // Состояние выдвижной панели поиска.
+    readonly property var remoteSearchClient:
+        vkSearchActive ? vkClient
+                       : (spotifySearchActive ? spotifyClient : soundCloudClient)
+
+    readonly property string remoteSearchName:
+        vkSearchActive ? "Vk"
+                       : (spotifySearchActive ? "Spotify" : "SoundCloud")
+
+    // Состояние выдвижной панели поиска.
+    ListModel {
+        id: searchSourcesModel
+        ListElement { sourceName: "SoundCloud"; isChecked: false; available: true }
+        ListElement { sourceName: "Spotify"; isChecked: false; available: true }
+        ListElement { sourceName: "Vk"; isChecked: false; available: true }
+        ListElement { sourceName: "hitmos"; isChecked: false; available: false }
+    }
 
     function formatTime(milliseconds) {
         const total = Math.max(0, Math.floor(milliseconds / 1000))
@@ -34,7 +117,33 @@ ApplicationWindow {
         return qsTr("%1 мин").arg(totalMinutes)
     }
 
-    function setSearchOpen(open) {
+    // Состояние выдвижной панели поиска.
+    // SoundCloud, '??  - "??>-, ':? ?'?? ??'>???'"? >">?:"< +'+>'??"".
+        function applySearch() {
+        const query = searchField.text.trim()
+        if (window.vkSearchEnabled && query.length > 0) {
+            library.songs.searchText = ""
+            soundCloudClient.clearSearch()
+            spotifyClient.clearSearch()
+            vkClient.search(query)
+        } else if (window.spotifySearchEnabled && query.length > 0) {
+            library.songs.searchText = ""
+            soundCloudClient.clearSearch()
+            vkClient.clearSearch()
+            spotifyClient.search(query)
+        } else if (window.soundCloudSearchEnabled && query.length > 0) {
+            library.songs.searchText = ""
+            vkClient.clearSearch()
+            spotifyClient.clearSearch()
+            soundCloudClient.search(query)
+        } else {
+            vkClient.clearSearch()
+            spotifyClient.clearSearch()
+            soundCloudClient.clearSearch()
+            library.songs.searchText = query
+        }
+    }
+function setSearchOpen(open) {
         if (window.searchOpen === open)
             return
 
@@ -47,7 +156,11 @@ ApplicationWindow {
             searchFocusTimer.stop()
             searchField.text = ""
             searchDebounce.stop()
+            vkClient.clearSearch()
+            spotifyClient.clearSearch()
+            soundCloudClient.clearSearch()
             library.songs.searchText = ""
+            window.sourceListOpen = false
         }
     }
 
@@ -77,7 +190,7 @@ ApplicationWindow {
             anchors.rightMargin: 12 + root.SafeArea.margins.right
             spacing: 8
 
-            // Когда экран статистики или настроек полностью открыт, главный
+            // Состояние выдвижной панели поиска.
             // экран не рисуется: экономия GPU/батареи на Android.
             visible: !statsPage.fullyOpen && !settingsPage.fullyOpen
 
@@ -88,15 +201,15 @@ ApplicationWindow {
 
                 ToolButton {
                     id: searchButton
-                    text: "🔍"
+                    text: "\uD83D\uDD0D"
                     font.pixelSize: 18
                     highlighted: window.searchOpen
                     onClicked: window.setSearchOpen(!window.searchOpen)
                     ToolTip.visible: hovered
                     ToolTip.delay: 500
                     ToolTip.text: window.searchOpen
-                                  ? qsTr("Скрыть поиск")
-                                  : qsTr("Показать поиск")
+                                  ? qsTr("Закрыть поиск")
+                                  : qsTr("Открыть поиск")
                     Accessible.name: qsTr("Поиск")
                 }
 
@@ -112,7 +225,7 @@ ApplicationWindow {
 
                 ToolButton {
                     id: settingsButton
-                    text: "⚙"
+                    text: "\u2699\uFE0F"
                     font.pixelSize: 18
                     enabled: !statsPage.open && !settingsPage.open
                     onClicked: settingsPage.showSettings()
@@ -124,7 +237,7 @@ ApplicationWindow {
 
                 ToolButton {
                     id: statsButton
-                    text: "📊"
+                    text: "\uD83D\uDCCA"
                     font.pixelSize: 18
                     enabled: !statsPage.open && !settingsPage.open
                     onClicked: statsPage.showStats()
@@ -139,13 +252,13 @@ ApplicationWindow {
             Item {
                 id: searchPanel
                 Layout.fillWidth: true
-                Layout.preferredHeight: window.searchOpen ? searchRow.implicitHeight : 0
-                // Пока панель «схлопнута», её содержимое не рисуется
+                Layout.preferredHeight: window.searchOpen ? searchPanelColumn.implicitHeight : 0
+                // ?" -:>? '<??>-:"??'>, ?? ?'''? : ''?"????
                 // и не создаёт лишнюю нагрузку.
                 visible: Layout.preferredHeight > 0.5
                 clip: true
 
-                // Анимируем только высоту небольшой панели.
+                // Состояние выдвижной панели поиска.
                 // Список треков при этом не пересоздаётся.
                 Behavior on Layout.preferredHeight {
                     NumberAnimation {
@@ -154,56 +267,195 @@ ApplicationWindow {
                     }
                 }
 
-                RowLayout {
-                    id: searchRow
+                ColumnLayout {
+                    id: searchPanelColumn
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.top: parent.top
                     spacing: 4
 
-                    TextField {
-                        id: searchField
+                    RowLayout {
+                        id: searchRow
                         Layout.fillWidth: true
-                        placeholderText: qsTr("Поиск по названию или исполнителю")
-                        selectByMouse: true
+                        spacing: 4
 
-                        Timer {
-                            id: searchDebounce
-                            interval: 100
-                            repeat: false
-                            onTriggered: library.songs.searchText = searchField.text
+                        // Состояние выдвижной панели поиска.
+                        ToolButton {
+                            id: sourceFilterButton
+                            text: "\u2630"
+                            font.pixelSize: 18
+                            highlighted: window.sourceListOpen
+                            onClicked: window.sourceListOpen = !window.sourceListOpen
+                            ToolTip.visible: hovered
+                            ToolTip.delay: 500
+                            ToolTip.text: qsTr("Источники поиска")
                         }
 
-                        onTextChanged: searchDebounce.restart()
-                        onAccepted: {
-                            searchDebounce.stop()
-                            library.songs.searchText = searchField.text
+                        TextField {
+                            id: searchField
+                            Layout.fillWidth: true
+                                                        placeholderText: window.vkSearchEnabled
+                                             ? qsTr("Поиск по Vk")
+                                             : (window.spotifySearchEnabled
+                                                ? qsTr("Поиск по Spotify")
+                                                : (window.soundCloudSearchEnabled
+                                                   ? qsTr("Поиск по SoundCloud")
+                                                   : qsTr("Поиск по названию или исполнителю")))
+                            selectByMouse: true
+
+                            Timer {
+                                id: searchDebounce
+                                interval: window.vkSearchEnabled
+                                          || window.spotifySearchEnabled
+                                          || window.soundCloudSearchEnabled ? 350 : 100
+                                repeat: false
+                                onTriggered: window.applySearch()
+                            }
+
+                            onTextChanged: searchDebounce.restart()
+                            onAccepted: {
+                                searchDebounce.stop()
+                                window.applySearch()
+                            }
+                        }
+
+                        ToolButton {
+                            visible: searchField.text.length > 0
+                            text: "\u2715"
+                            font.pixelSize: 14
+                            onClicked: {
+                                searchField.text = ""
+                                searchDebounce.stop()
+                                window.applySearch()
+                            }
+                            Accessible.name: qsTr("Очистить поиск")
                         }
                     }
 
-                    ToolButton {
-                        visible: searchField.text.length > 0
-                        text: "✕"
-                        font.pixelSize: 14
-                        onClicked: {
-                            searchField.text = ""
-                            searchDebounce.stop()
-                            library.songs.searchText = ""
+                    // Состояние выдвижной панели поиска.
+                    // --- Плеер (растёт вверх при открытии очереди) ---
+                    Rectangle {
+                        id: sourceListPanel
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: window.sourceListOpen
+                                                ? sourceListColumn.implicitHeight + 16
+                                                : 0
+                        visible: Layout.preferredHeight > 0.5
+                        clip: true
+                        radius: 8
+                        color: window.themeCard
+                        border.color: window.themeBorder
+                        border.width: 1
+
+                        Behavior on Layout.preferredHeight {
+                            NumberAnimation {
+                                duration: 160
+                                easing.type: Easing.OutCubic
+                            }
                         }
-                        Accessible.name: qsTr("Очистить поиск")
+
+                        ColumnLayout {
+                            id: sourceListColumn
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.margins: 8
+                            spacing: 0
+
+                            Label {
+                                Layout.fillWidth: true
+                                text: qsTr("Источники поиска")
+                                color: window.themeMutedText
+                                font.pixelSize: 12
+                                font.bold: true
+                            }
+
+                            Repeater {
+                                model: searchSourcesModel
+
+                                delegate: CheckBox {
+                                    required property int index
+                                    required property string sourceName
+                                    required property bool isChecked
+                                    required property bool available
+
+                                    Layout.fillWidth: true
+                                    // : ?????'??? - :>??.
+                                    enabled: available
+                                    text: available ? sourceName
+                                                    : qsTr("%1 (недоступно)").arg(sourceName)
+                                    checked: isChecked
+                                    onClicked: {
+                                        // Локальная песня должна вернуть локальный
+                                        // плейлист, даже если сейчас активен SoundCloud.
+                                        if (checked) {
+                                            for (let i = 0; i < searchSourcesModel.count; ++i)
+                                                searchSourcesModel.setProperty(
+                                                    i, "isChecked", i === index)
+                                        } else {
+                                            searchSourcesModel.setProperty(
+                                                index, "isChecked", false)
+                                        }
+
+                                        window.soundCloudSearchEnabled =
+                                            checked && sourceName === "SoundCloud"
+                                        window.spotifySearchEnabled =
+                                            checked && sourceName === "Spotify"
+                                        window.vkSearchEnabled =
+                                            checked && sourceName === "Vk"
+                                        searchDebounce.stop()
+                                        window.applySearch()
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
 
             Label {
-                visible: window.searchOpen && library.songs.hasQuery && songsView.count > 0
+                visible: window.searchOpen && window.searchQueryActive
                 Layout.fillWidth: true
-                text: qsTr("Совпадений: %1 из %2")
-                        .arg(library.songs.matchCount)
-                        .arg(songsView.count)
-                color: window.palette.mid
-                font.pixelSize: 12
+                text: {
+                    if (window.remoteSearchActive) {
+                        if (window.remoteSearchClient.searching)
+                            return qsTr("Поиск в %1...").arg(window.remoteSearchName)
+                        if (window.remoteSearchClient.searchError.length > 0)
+                            return window.remoteSearchClient.searchError
+                        const found = window.remoteSearchClient.searchResults.totalCount
+                        const total = window.remoteSearchClient.totalResults
+                        return total > found
+                                   ? qsTr("Найдено в %1: %2 из %3")
+                                     .arg(window.remoteSearchName)
+                                     .arg(found).arg(total)
+                                   : qsTr("Найдено в %1: %2")
+                                     .arg(window.remoteSearchName).arg(found)
+                    }
+                    return qsTr("Найдено: %1 из %2")
+                               .arg(library.songs.matchCount)
+                               .arg(library.songs.totalCount)
+                }
+                color: window.remoteSearchActive
+                       && window.remoteSearchClient.searchError.length > 0
+                       ? window.themeError : window.themeMutedText
+                elide: Text.ElideRight
                 horizontalAlignment: Text.AlignRight
+            }
+
+            // Состояние выдвижной панели поиска.
+            Label {
+                visible: window.remoteSearchActive
+                         && (downloader.errorText.length > 0
+                             || downloader.statusText.length > 0)
+                Layout.fillWidth: true
+                text: downloader.errorText.length > 0
+                      ? downloader.errorText
+                      : downloader.statusText
+                color: downloader.errorText.length > 0
+                       ? window.themeError
+                       : window.themeMutedText
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
             }
 
             Button {
@@ -222,57 +474,179 @@ ApplicationWindow {
                     anchors.fill: parent
                     clip: true
                     boundsBehavior: Flickable.StopAtBounds
-                    model: library.songs
+                    // Небольшой буфер снижает пересоздание делегатов
+                    // при быстром скролле на Android.
+                    model: window.remoteSearchActive
+                           ? window.remoteSearchClient.searchResults
+                           : library.songs
 
                     ScrollBar.vertical: ScrollBar { }
 
+                    // Состояние выдвижной панели поиска.
+                    onAtYEndChanged: {
+                        if (atYEnd && window.remoteSearchActive
+                                && window.remoteSearchClient.hasMoreResults
+                                && !window.remoteSearchClient.loadingMore
+                                && !window.remoteSearchClient.searching) {
+                            window.remoteSearchClient.loadMoreSearchResults()
+                        }
+                    }
+
+                    footer: Item {
+                        width: songsView.width
+                        height: visible
+                                ? (limitLabel.visible
+                                   ? limitLabel.implicitHeight + 16
+                                   : loadMoreButton.implicitHeight + 16)
+                                : 0
+                        visible: window.remoteSearchActive
+                                 && (window.remoteSearchClient.hasMoreResults
+                                     || window.remoteSearchClient.loadingMore
+                                     || window.remoteSearchClient.searchLimitReached)
+
+                        Button {
+                            id: loadMoreButton
+                            visible: window.remoteSearchClient.hasMoreResults
+                                     || window.remoteSearchClient.loadingMore
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            anchors.top: parent.top
+                            anchors.topMargin: 8
+                            text: window.remoteSearchClient.loadingMore
+                                  ? qsTr("Загрузка...")
+                                  : qsTr("Показать ещё")
+                            enabled: !window.remoteSearchClient.loadingMore
+                                     && !window.remoteSearchClient.searching
+                            onClicked: window.remoteSearchClient.loadMoreSearchResults()
+                        }
+
+                        // Состояние выдвижной панели поиска.
+                        // ' -''>-? "???:'??? -'?. ? VK ??"- -''> :??.
+                        Label {
+                            id: limitLabel
+                            visible: window.remoteSearchClient.searchLimitReached
+                                     && !window.remoteSearchClient.hasMoreResults
+                                     && !window.remoteSearchClient.loadingMore
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            anchors.top: parent.top
+                            anchors.topMargin: 8
+                            width: parent.width
+                            wrapMode: Text.WordWrap
+                            horizontalAlignment: Text.AlignHCenter
+                            color: window.themeMutedText
+                            font.pixelSize: 12
+                            text: qsTr("Показаны первые %1 из %2: %3 отдаёт не больше %4 результатов на один запрос. Уточните запрос, чтобы найти остальное.")
+                                  .arg(window.remoteSearchClient.searchResults.totalCount)
+                                  .arg(window.remoteSearchClient.totalResults)
+                                  .arg(window.remoteSearchName)
+                                  .arg(window.remoteSearchClient.searchResultLimit)
+                        }
+                    }
+
                     delegate: ItemDelegate {
                         id: songDelegate
+                        required property int index
                         required property string title
                         required property string artist
                         required property string source
-                        required property bool matched
+                        required property string refreshSource
+                        required property string downloadSource
+                        required property string downloadKey
+
+                        // Состояние выдвижной панели поиска.
+                        // '<" ?"?:'>. ? "'>??::?? ??'" : -???': - id
+                        // ?:?<???? -'' "'? -'?".
+                        readonly property string trackKey:
+                            downloadKey.length > 0 ? downloadKey : source
+
+                        // Состояние выдвижной панели поиска.
+                        readonly property bool downloading:
+                            downloader.downloadingKeys.indexOf(trackKey) !== -1
+
+                        // Состояние выдвижной панели поиска.
+                        readonly property bool downloaded:
+                            downloader.indexVersion >= 0
+                            && downloader.isDownloaded(trackKey, title, artist)
 
                         width: songsView.width
                         highlighted: player.source === source
                         onClicked: {
-                            // Локальная песня должна вернуть локальный
+                            if (window.remoteSearchActive) {
+                                window.remoteSearchClient.playSearchResult(index)
+                                return
+                            }
                             // плейлист, даже если сейчас активен SoundCloud.
                             if (soundCloudClient.active || soundCloudClient.loading)
                                 soundCloudClient.deactivate()
+                            if (spotifyClient.active)
+                                spotifyClient.deactivate()
+                            if (vkClient.active)
+                                vkClient.deactivate()
                             player.play(source, title, artist)
                         }
 
                         background: Rectangle {
-                            color: {
-                                if (songDelegate.highlighted)
-                                    return window.palette.highlight
-                                if (library.songs.hasQuery && songDelegate.matched)
-                                    return Qt.rgba(window.palette.highlight.r,
-                                                   window.palette.highlight.g,
-                                                   window.palette.highlight.b,
-                                                   0.20)
-                                return "transparent"
-                            }
+                            color: songDelegate.highlighted ? window.themeAccent
+                                                            : "transparent"
                         }
 
-                        contentItem: Column {
-                            spacing: 2
+                        contentItem: RowLayout {
+                            spacing: 4
 
-                            Text {
-                                width: parent.width
-                                text: songDelegate.title
-                                color: songDelegate.highlighted ? window.palette.highlightedText
-                                                                : window.palette.text
-                                font.bold: true
-                                elide: Text.ElideRight
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                spacing: 2
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    text: songDelegate.title
+                                    color: songDelegate.highlighted ? window.themeOnAccent
+                                                                    : window.themeText
+                                    font.bold: true
+                                    elide: Text.ElideRight
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    text: songDelegate.artist
+                                    color: songDelegate.highlighted ? window.themeOnAccent
+                                                                    : window.themeMutedText
+                                    elide: Text.ElideRight
+                                }
                             }
-                            Text {
-                                width: parent.width
-                                text: songDelegate.artist
-                                color: songDelegate.highlighted ? window.palette.highlightedText
-                                                                : window.palette.mid
-                                elide: Text.ElideRight
+
+                            // Состояние выдвижной панели поиска.
+                            // "'>??::- -'?" ?'?? " >">?:?? -?: ''?
+                            ToolButton {
+                                visible: window.remoteSearchActive
+                                // ??- ?'?? ''???? -'"", ???? ?'?? -?:? " ??'::
+                                text: songDelegate.downloading ? "\u23F3"
+                                                              : (songDelegate.downloaded ? "\u2713" : "\u2B07")
+                                font.pixelSize: songDelegate.downloaded ? 18 : 14
+                                opacity: songDelegate.downloaded
+                                         && !songDelegate.downloading ? 0.45 : 1.0
+                                enabled: !songDelegate.downloading
+                                         && !songDelegate.downloaded
+                                palette.buttonText: songDelegate.highlighted
+                                                    ? window.themeOnAccent
+                                                    : window.themeText
+                                Layout.alignment: Qt.AlignVCenter
+                                onClicked: downloader.downloadSong(
+                                               songDelegate.title,
+                                               songDelegate.artist,
+                                               songDelegate.source,
+                                               songDelegate.refreshSource,
+                                               songDelegate.downloadSource,
+                                               songDelegate.downloadKey)
+                                ToolTip.visible: hovered && enabled
+                                ToolTip.delay: 500
+                                ToolTip.text: window.searchOpen
+                                Accessible.name: songDelegate.downloaded
+                                                 ? qsTr("Уже скачано")
+                                                 : (songDelegate.downloading
+                                                    ? qsTr("Скачивается")
+                                                    : qsTr("Скачать трек"))
                             }
                         }
                     }
@@ -283,12 +657,24 @@ ApplicationWindow {
                     width: parent.width - 24
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.Wrap
-                    color: window.palette.mid
+                    color: window.themeMutedText
                     visible: songsView.count === 0
-                    text: library.scanning ? qsTr("Сканирование…") : library.statusText
-                }
-            }
+                    text: {
+                        if (window.remoteSearchActive) {
+                            if (window.remoteSearchClient.searching)
+                                return qsTr("Поиск в %1...").arg(window.remoteSearchName)
+                            if (window.remoteSearchClient.searchError.length > 0)
+                                return window.remoteSearchClient.searchError
+                        }
+                        return library.scanning
+                               ? qsTr("Сканирование...")
+                               : (library.songs.hasQuery ? qsTr("Ничего не найдено")
+                                                         : (library.statusText.length > 0 ? library.statusText
+                                                                                               : qsTr("Выберите папку с музыкой")))
+                    }
 
+            }
+        }
             // --- Плеер (растёт вверх при открытии очереди) ---
             Rectangle {
                 id: playerContainer
@@ -296,12 +682,12 @@ ApplicationWindow {
                 Layout.preferredHeight: visible ? (playerLayout.implicitHeight + 20) : 0
                 visible: player.hasTrack
                 radius: 8
-                color: window.palette.button
-                border.color: window.palette.mid
+                color: window.themeCard
+                border.color: window.themeBorder
                 border.width: 1
                 clip: true
 
-                // Размер раскрытой панели очереди. Ограничен и адаптивен
+                // Состояние выдвижной панели поиска.
                 // под высоту окна — важно для телефонов в портретной ориентации.
                 property bool playlistExpanded: false
                 property real expandedPlaylistHeight: Math.min(260, window.height * 0.4)
@@ -312,14 +698,12 @@ ApplicationWindow {
                     anchors.margins: 10
                     spacing: 6
 
-                    // --- Панель очереди (сверху, растёт при раскрытии) ---
                     Item {
                         id: playlistArea
                         Layout.fillWidth: true
                         Layout.preferredHeight: playerContainer.playlistExpanded
                                                  ? playerContainer.expandedPlaylistHeight
                                                  : 0
-                        // Скрываем, когда анимация «схлопнула» панель —
                         // делегаты ListView не создаются, экономим CPU/GPU.
                         visible: Layout.preferredHeight > 0.5
                         clip: true
@@ -363,14 +747,14 @@ ApplicationWindow {
                                         font.bold: true
                                         font.pixelSize: 13
                                         elide: Text.ElideRight
-                                        color: window.palette.text
+                                        color: window.themeText
                                     }
                                     Text {
                                         Layout.fillWidth: true
                                         text: modelData.artist
                                         font.pixelSize: 11
                                         elide: Text.ElideRight
-                                        color: window.palette.mid
+                                        color: window.themeMutedText
                                     }
                                 }
                             }
@@ -378,25 +762,25 @@ ApplicationWindow {
                             Text {
                                 anchors.centerIn: parent
                                 text: qsTr("Нет следующих песен")
-                                color: window.palette.mid
+                                color: window.themeMutedText
                                 visible: playlistView.count === 0
                             }
                         }
 
-                        // Тонкий разделитель между очередью и управлением.
+                        // --- Плеер (растёт вверх при открытии очереди) ---
                         Rectangle {
                             anchors.bottom: parent.bottom
                             anchors.left: parent.left
                             anchors.right: parent.right
                             height: 1
-                            color: window.palette.mid
+                            color: window.themeBorder
                             opacity: 0.4
                         }
                     }
 
-                    // --- Название, автор, время и кнопка очереди ---
-                    // Отдельная строка: на узких экранах Android текст
-                    // сжимается с многоточием, а время и кнопка всегда видны.
+                    // Состояние выдвижной панели поиска.
+                    // >??'>?:? ???'": : ""'? ?"':? Android ??"???
+                    // --- Шапка: поиск слева, статистика справа ---
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 8
@@ -410,6 +794,7 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 Layout.minimumWidth: 0
                                 text: player.title
+                                color: window.themeText
                                 font.bold: true
                                 elide: Text.ElideRight
                             }
@@ -418,9 +803,10 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 Layout.minimumWidth: 0
                                 text: player.errorText.length > 0 ? player.errorText
-                                      : (player.loadingTrack ? qsTr("Загрузка трека…")
+                                      : (player.loadingTrack ? qsTr("Загрузка трека...")
                                                              : player.artist)
-                                color: player.errorText.length > 0 ? "#c0392b" : window.palette.mid
+                                color: player.errorText.length > 0 ? window.themeError
+                                                                   : window.themeMutedText
                                 elide: Text.ElideRight
                             }
                         }
@@ -430,21 +816,19 @@ ApplicationWindow {
                             visible: player.duration > 0
                             text: window.formatTime(player.position) + " / "
                                   + window.formatTime(player.duration)
-                            color: window.palette.mid
+                            color: window.themeMutedText
                             font.pixelSize: 12
                         }
 
                         // Кнопка очереди — справа в плеере.
                         Button {
-                            text: "☰"
+                            text: "\u2630"
                             highlighted: playerContainer.playlistExpanded
                             onClicked: playerContainer.playlistExpanded =
                                        !playerContainer.playlistExpanded
                             ToolTip.visible: hovered
                             ToolTip.delay: 500
-                            ToolTip.text: playerContainer.playlistExpanded
-                                          ? qsTr("Скрыть очередь")
-                                          : qsTr("Показать очередь")
+                            ToolTip.text: playerContainer.playlistExpanded ? qsTr("Скрыть очередь") : qsTr("Показать очередь")
                         }
                     }
 
@@ -455,8 +839,7 @@ ApplicationWindow {
                         to: player.duration > 0 ? player.duration : 1
                         enabled: player.duration > 0
 
-                        // Перематываем только по завершении жеста. При
-                        // перетаскивании onMoved приходит десятки раз, и
+                        // Состояние выдвижной панели поиска.
                         // каждый seek сетевого потока — дорогая операция.
                         property real seekTarget: 0
                         onPressedChanged: {
@@ -484,8 +867,8 @@ ApplicationWindow {
                         }
                     }
 
-                    // --- Кнопки управления (иконки, без длинных подписей,
-                    // чтобы строка помещалась на любой ширине экрана) ---
+                    // Состояние выдвижной панели поиска.
+                    // --- Шапка: поиск слева, статистика справа ---
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 8
@@ -495,24 +878,24 @@ ApplicationWindow {
                             text: "⏮"
                             enabled: player.hasTrack
                             onClicked: player.playPrevious()
-                            Accessible.name: qsTr("Предыдущая песня")
+                            Accessible.name: qsTr("Предыдущий трек")
                         }
 
                         Button {
                             Layout.fillWidth: true
-                            text: player.playing ? "⏸" : "▶"
+                            text: player.playing ? "❚❚" : "▶"
                             font.pixelSize: 18
                             onClicked: player.togglePlayPause()
                             Accessible.name: player.playing ? qsTr("Пауза")
-                                                            : qsTr("Продолжить")
+                                                            : qsTr("Воспроизвести")
                         }
 
                         Button {
                             Layout.fillWidth: true
-                            text: "⏭"
+                            text: "▶|"
                             enabled: player.hasTrack
                             onClicked: player.playNext()
-                            Accessible.name: qsTr("Следующая песня")
+                            Accessible.name: qsTr("Следующий трек")
                         }
 
                         Button {
@@ -524,8 +907,8 @@ ApplicationWindow {
                             ToolTip.visible: hovered
                             ToolTip.delay: 800
                             ToolTip.text: player.shuffleEnabled
-                                          ? qsTr("Случайный порядок включён")
-                                          : qsTr("Случайный порядок выключен")
+                                          ? qsTr("Включить перемешивание")
+                                          : qsTr("Перемешать очередь")
                             Accessible.name: qsTr("Случайный порядок")
                         }
                     }
@@ -533,23 +916,24 @@ ApplicationWindow {
             }
         }
 
-        // --- Экран статистики (въезжает справа налево) ---
+        // --- Поиск (выезжает сверху вниз) ---
         Item {
             id: statsPage
             width: root.width
             height: root.height
             x: open ? 0 : width
             z: 100
-            visible: x < width - 0.5
+            visible: open || x < width - 0.5
 
             property bool open: false
             property var stats: ({})
+            property var listening: ({})
 
-            // Пока открыта годовая статистика, элементы под ней недоступны
+            // Состояние выдвижной панели поиска.
             // (в том числе для экранных дикторов и клавиатурной навигации).
             enabled: !yearStatsPage.open
 
-            // Анимируется только позиция x (трансформация), без пересчёта
+            // Состояние выдвижной панели поиска.
             // layout и без тяжёлых эффектов — плавно и на слабых Android.
             Behavior on x {
                 NumberAnimation {
@@ -565,6 +949,11 @@ ApplicationWindow {
                 return result === undefined ? 0 : result
             }
 
+            function listeningValue(name) {
+                const result = listening[name]
+                return result === undefined ? 0 : result
+            }
+
             function showStats() {
                 // Скрываем экранную клавиатуру, если открыт поиск,
                 // чтобы она не перекрывала статистику на Android.
@@ -574,6 +963,7 @@ ApplicationWindow {
 
                 yearStatsPage.closePage()
                 stats = library.statistics()
+                listening = listeningStats.overallStatistics()
                 open = true
             }
 
@@ -593,6 +983,8 @@ ApplicationWindow {
             Connections {
                 target: listeningStats
                 function onChanged() {
+                    if (statsPage.open)
+                        statsPage.listening = listeningStats.overallStatistics()
                     if (yearStatsPage.open && yearStatsPage.selectedYear >= 0)
                         yearStatsPage.stats =
                             listeningStats.yearStatistics(yearStatsPage.selectedYear)
@@ -614,7 +1006,7 @@ ApplicationWindow {
 
             Rectangle {
                 anchors.fill: parent
-                color: window.palette.window
+                color: window.themeBackground
             }
 
             ColumnLayout {
@@ -632,7 +1024,7 @@ ApplicationWindow {
 
                     ToolButton {
                         id: statsBackButton
-                        text: "←"
+                        text: "\u2190"
                         font.pixelSize: 18
                         onClicked: statsPage.closeStats()
                         ToolTip.visible: hovered
@@ -651,7 +1043,6 @@ ApplicationWindow {
                         elide: Text.ElideRight
                     }
 
-                    // Симметричный отступ под кнопку «назад».
                     Item {
                         Layout.preferredWidth: statsBackButton.implicitWidth
                         Layout.preferredHeight: 1
@@ -660,9 +1051,9 @@ ApplicationWindow {
 
                 Button {
                     Layout.fillWidth: true
-                    text: qsTr("Статистика за год")
+                    text: qsTr("Выбрать год")
                     onClicked: yearStatsPage.showPage()
-                    Accessible.name: qsTr("Статистика за год")
+                    Accessible.name: qsTr("Выбрать год")
                 }
 
                 Flickable {
@@ -689,8 +1080,8 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 72
                                 radius: 8
-                                color: window.palette.button
-                                border.color: window.palette.mid
+                                color: window.themeCard
+                                border.color: window.themeBorder
                                 border.width: 1
 
                                 ColumnLayout {
@@ -705,7 +1096,7 @@ ApplicationWindow {
                                     }
                                     Label {
                                         text: qsTr("Треков")
-                                        color: window.palette.mid
+                                        color: window.themeMutedText
                                         font.pixelSize: 12
                                     }
                                 }
@@ -715,8 +1106,8 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 72
                                 radius: 8
-                                color: window.palette.button
-                                border.color: window.palette.mid
+                                color: window.themeCard
+                                border.color: window.themeBorder
                                 border.width: 1
 
                                 ColumnLayout {
@@ -731,7 +1122,7 @@ ApplicationWindow {
                                     }
                                     Label {
                                         text: qsTr("Исполнителей")
-                                        color: window.palette.mid
+                                        color: window.themeMutedText
                                         font.pixelSize: 12
                                     }
                                 }
@@ -741,8 +1132,8 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 72
                                 radius: 8
-                                color: window.palette.button
-                                border.color: window.palette.mid
+                                color: window.themeCard
+                                border.color: window.themeBorder
                                 border.width: 1
 
                                 ColumnLayout {
@@ -757,7 +1148,7 @@ ApplicationWindow {
                                     }
                                     Label {
                                         text: qsTr("MP3")
-                                        color: window.palette.mid
+                                        color: window.themeMutedText
                                         font.pixelSize: 12
                                     }
                                 }
@@ -767,8 +1158,8 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 72
                                 radius: 8
-                                color: window.palette.button
-                                border.color: window.palette.mid
+                                color: window.themeCard
+                                border.color: window.themeBorder
                                 border.width: 1
 
                                 ColumnLayout {
@@ -783,7 +1174,7 @@ ApplicationWindow {
                                     }
                                     Label {
                                         text: qsTr("FLAC")
-                                        color: window.palette.mid
+                                        color: window.themeMutedText
                                         font.pixelSize: 12
                                     }
                                 }
@@ -794,8 +1185,8 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             Layout.preferredHeight: topArtistLayout.implicitHeight + 20
                             radius: 8
-                            color: window.palette.button
-                            border.color: window.palette.mid
+                            color: window.themeCard
+                            border.color: window.themeBorder
                             border.width: 1
 
                             ColumnLayout {
@@ -805,8 +1196,8 @@ ApplicationWindow {
                                 spacing: 2
 
                                 Label {
-                                    text: qsTr("Больше всего треков")
-                                    color: window.palette.mid
+                                    text: qsTr("Больше всего треков у")
+                                    color: window.themeMutedText
                                     font.pixelSize: 12
                                 }
 
@@ -823,7 +1214,245 @@ ApplicationWindow {
                                 Label {
                                     visible: statsPage.value("topArtistTracks") > 0
                                     text: qsTr("Треков: %1").arg(statsPage.value("topArtistTracks"))
-                                    color: window.palette.mid
+                                    color: window.themeMutedText
+                                    font.pixelSize: 12
+                                }
+                            }
+                        }
+
+                        // Состояние выдвижной панели поиска.
+                        Label {
+                            Layout.fillWidth: true
+                            Layout.topMargin: 6
+                            text: qsTr("SoundCloud client_id (если загрузка не работает)")
+                            font.bold: true
+                            font.pixelSize: 16
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: allTimeLayout.implicitHeight + 20
+                            radius: 8
+                            color: window.themeCard
+                            border.color: window.themeBorder
+                            border.width: 1
+
+                            ColumnLayout {
+                                id: allTimeLayout
+                                anchors.fill: parent
+                                anchors.margins: 10
+                                spacing: 2
+
+                                Label {
+                                    text: qsTr("Всего прослушиваний")
+                                    color: window.themeMutedText
+                                    font.pixelSize: 12
+                                }
+                                Label {
+                                    text: qsTr("Прослушиваний: %1")
+                                          .arg(statsPage.listeningValue("plays"))
+                                    font.pixelSize: 22
+                                    font.bold: true
+                                }
+                                Label {
+                                    text: window.formatDuration(
+                                              statsPage.listeningValue("milliseconds"))
+                                    color: window.themeMutedText
+                                    font.pixelSize: 13
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    visible: statsPage.listeningValue("plays") > 0
+                                     text: qsTr("Треков: %1, Исполнителей: %2")
+                                          .arg(statsPage.listeningValue("uniqueSongs"))
+                                          .arg(statsPage.listeningValue("uniqueArtists"))
+                                    color: window.themeMutedText
+                                    font.pixelSize: 12
+                                    elide: Text.ElideRight
+                                }
+                            }
+                        }
+
+                        GridLayout {
+                            Layout.fillWidth: true
+                            columns: 2
+                            rowSpacing: 8
+                            columnSpacing: 8
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 96
+                                radius: 8
+                                color: window.themeCard
+                                border.color: window.themeBorder
+                                border.width: 1
+
+                                ColumnLayout {
+                                    anchors.fill: parent
+                                    anchors.margins: 10
+                                    spacing: 2
+
+                                    Label {
+                                        text: qsTr("SoundCloud")
+                                        font.bold: true
+                                        font.pixelSize: 13
+                                    }
+                                    Label {
+                                        text: qsTr("Прослушиваний: %1")
+                                              .arg(statsPage.listeningValue("soundcloudPlays"))
+                                        font.pixelSize: 16
+                                        font.bold: true
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
+                                        text: window.formatDuration(
+                                                  statsPage.listeningValue("soundcloudMilliseconds"))
+                                        color: window.themeMutedText
+                                        font.pixelSize: 11
+                                        elide: Text.ElideRight
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
+                                        text: qsTr("Треков: %1")
+                                              .arg(statsPage.listeningValue("soundcloudSongs"))
+                                        color: window.themeMutedText
+                                        font.pixelSize: 11
+                                        elide: Text.ElideRight
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 96
+                                radius: 8
+                                color: window.themeCard
+                                border.color: window.themeBorder
+                                border.width: 1
+
+                                ColumnLayout {
+                                    anchors.fill: parent
+                                    anchors.margins: 10
+                                    spacing: 2
+
+                                    Label {
+                                        text: qsTr("Воспроизведение")
+                                        font.bold: true
+                                        font.pixelSize: 13
+                                    }
+                                    Label {
+                                        text: qsTr("Прослушиваний: %1")
+                                              .arg(statsPage.listeningValue("localPlays"))
+                                        font.pixelSize: 16
+                                        font.bold: true
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
+                                        text: window.formatDuration(
+                                                  statsPage.listeningValue("localMilliseconds"))
+                                        color: window.themeMutedText
+                                        font.pixelSize: 11
+                                        elide: Text.ElideRight
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
+                                        text: qsTr("Треков: %1")
+                                              .arg(statsPage.listeningValue("localSongs"))
+                                        color: window.themeMutedText
+                                        font.pixelSize: 11
+                                        elide: Text.ElideRight
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: allTimeTopArtistLayout.implicitHeight + 20
+                            radius: 8
+                            color: window.themeCard
+                            border.color: window.themeBorder
+                            border.width: 1
+
+                            ColumnLayout {
+                                id: allTimeTopArtistLayout
+                                anchors.fill: parent
+                                anchors.margins: 10
+                                spacing: 2
+
+                                Label {
+                                    text: qsTr("Любимый исполнитель")
+                                    color: window.themeMutedText
+                                    font.pixelSize: 12
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    text: statsPage.listeningValue("topArtist") === ""
+                                          ? qsTr("—")
+                                          : statsPage.listeningValue("topArtist")
+                                    font.bold: true
+                                    elide: Text.ElideRight
+                                }
+                                Label {
+                                    visible: statsPage.listeningValue("topArtistPlays") > 0
+                                    text: qsTr("Прослушиваний: %1")
+                                          .arg(statsPage.listeningValue("topArtistPlays"))
+                                    color: window.themeMutedText
+                                    font.pixelSize: 12
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: allTimeTopSongLayout.implicitHeight + 20
+                            radius: 8
+                            color: window.themeCard
+                            border.color: window.themeBorder
+                            border.width: 1
+
+                            ColumnLayout {
+                                id: allTimeTopSongLayout
+                                anchors.fill: parent
+                                anchors.margins: 10
+                                spacing: 2
+
+                                Label {
+                                    text: qsTr("Любимая песня")
+                                    color: window.themeMutedText
+                                    font.pixelSize: 12
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    text: statsPage.listeningValue("topSong") === ""
+                                          ? qsTr("—")
+                                          : statsPage.listeningValue("topSong")
+                                    font.bold: true
+                                    elide: Text.ElideRight
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    visible: statsPage.listeningValue("topSongArtist") !== ""
+                                    text: statsPage.listeningValue("topSongArtist")
+                                    color: window.themeMutedText
+                                    font.pixelSize: 12
+                                    elide: Text.ElideRight
+                                }
+                                Label {
+                                    visible: statsPage.listeningValue("topSongPlays") > 0
+                                     text: qsTr("Прослушиваний: %1 за %2")
+                                          .arg(statsPage.listeningValue("topSongPlays"))
+                                          .arg(window.formatDuration(
+                                                   statsPage.listeningValue("topSongMilliseconds")))
+                                    color: window.themeMutedText
                                     font.pixelSize: 12
                                 }
                             }
@@ -832,9 +1461,9 @@ ApplicationWindow {
                         Label {
                             Layout.fillWidth: true
                             visible: statsPage.value("tracks") === 0
-                            text: qsTr("Библиотека пуста. Выберите папку с музыкой на главном экране.")
+                            text: qsTr("Библиотека пуста. Выберите папку и откройте её на экране библиотеки.")
                             wrapMode: Text.Wrap
-                            color: window.palette.mid
+                            color: window.themeMutedText
                         }
 
                         Item {
@@ -845,14 +1474,14 @@ ApplicationWindow {
             }
         }
 
-        // --- Экран настроек (въезжает справа налево, как статистика) ---
+        // --- Поиск (выезжает сверху вниз) ---
         Item {
             id: settingsPage
             width: root.width
             height: root.height
             x: open ? 0 : width
             z: 100
-            visible: x < width - 0.5
+            visible: open || x < width - 0.5
 
             property bool open: false
             readonly property bool fullyOpen: open && x <= 0.5
@@ -877,7 +1506,7 @@ ApplicationWindow {
 
             Rectangle {
                 anchors.fill: parent
-                color: window.palette.window
+                color: window.themeBackground
             }
 
             ColumnLayout {
@@ -895,16 +1524,16 @@ ApplicationWindow {
 
                     ToolButton {
                         id: settingsBackButton
-                        text: "←"
+                        text: "\u2190"
                         font.pixelSize: 18
                         onClicked: settingsPage.closeSettings()
                         ToolTip.visible: hovered
                         ToolTip.delay: 500
                         ToolTip.text: qsTr("Назад")
-                        Accessible.name: qsTr("Назад")
-                    }
+                    Accessible.name: qsTr("Назад")
+                }
 
-                    Label {
+                Label {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
                         text: qsTr("Настройки")
@@ -938,8 +1567,8 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             Layout.preferredHeight: shuffleSettingsLayout.implicitHeight + 24
                             radius: 8
-                            color: window.palette.button
-                            border.color: window.palette.mid
+                            color: window.themeCard
+                            border.color: window.themeBorder
                             border.width: 1
 
                             ColumnLayout {
@@ -967,8 +1596,8 @@ ApplicationWindow {
                                         }
                                         Label {
                                             Layout.fillWidth: true
-                                            text: qsTr("Перемешивать очередь при воспроизведении")
-                                            color: window.palette.mid
+                                            text: qsTr("—")
+                                            color: window.themeMutedText
                                             font.pixelSize: 12
                                             wrapMode: Text.Wrap
                                         }
@@ -987,8 +1616,8 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             Layout.preferredHeight: librarySettingsLayout.implicitHeight + 24
                             radius: 8
-                            color: window.palette.button
-                            border.color: window.palette.mid
+                            color: window.themeCard
+                            border.color: window.themeBorder
                             border.width: 1
 
                             ColumnLayout {
@@ -998,14 +1627,14 @@ ApplicationWindow {
                                 spacing: 8
 
                                 Label {
-                                    text: qsTr("Библиотека")
+                                    text: qsTr("Воспроизведение")
                                     font.bold: true
                                 }
 
                                 Label {
                                     Layout.fillWidth: true
                                     text: library.statusText
-                                    color: window.palette.mid
+                                    color: window.themeMutedText
                                     font.pixelSize: 12
                                     wrapMode: Text.Wrap
                                 }
@@ -1013,7 +1642,7 @@ ApplicationWindow {
                                 Button {
                                     Layout.fillWidth: true
                                     text: library.scanning
-                                          ? qsTr("Сканирование…")
+                                          ? qsTr("Сканирование...")
                                           : qsTr("Пересканировать папку")
                                     enabled: !library.scanning
                                     onClicked: library.rescan()
@@ -1025,8 +1654,8 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             Layout.preferredHeight: statsSettingsLayout.implicitHeight + 24
                             radius: 8
-                            color: window.palette.button
-                            border.color: window.palette.mid
+                            color: window.themeCard
+                            border.color: window.themeBorder
                             border.width: 1
 
                             ColumnLayout {
@@ -1036,14 +1665,14 @@ ApplicationWindow {
                                 spacing: 8
 
                                 Label {
-                                    text: qsTr("Статистика прослушиваний")
+                                    text: qsTr("Статистика прослушивания")
                                     font.bold: true
                                 }
 
                                 Label {
                                     Layout.fillWidth: true
-                                    text: qsTr("Данные о прослушиваниях хранятся только на этом устройстве.")
-                                    color: window.palette.mid
+                                    text: qsTr("История прослушивания хранится локально на этом устройстве.")
+                                    color: window.themeMutedText
                                     font.pixelSize: 12
                                     wrapMode: Text.Wrap
                                 }
@@ -1060,8 +1689,8 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             Layout.preferredHeight: soundcloudSettingsLayout.implicitHeight + 24
                             radius: 8
-                            color: window.palette.button
-                            border.color: window.palette.mid
+                            color: window.themeCard
+                            border.color: window.themeBorder
                             border.width: 1
 
                             ColumnLayout {
@@ -1071,21 +1700,21 @@ ApplicationWindow {
                                 spacing: 8
 
                                 Label {
-                                    text: qsTr("SoundCloud плейлист")
+                                    text: qsTr("Воспроизведение")
                                     font.bold: true
                                 }
 
                                 TextField {
                                     id: soundcloudUrlField
                                     Layout.fillWidth: true
-                                    placeholderText: qsTr("Вставьте ссылку на плейлист SoundCloud")
+                                    placeholderText: qsTr("Ссылка или ID плейлиста SoundCloud")
                                     selectByMouse: true
                                     inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoPredictiveText
                                 }
 
                                 Button {
                                     Layout.fillWidth: true
-                                    text: soundCloudClient.loading ? qsTr("Загрузка…")
+                                    text: soundCloudClient.loading ? qsTr("Загрузка...")
                                                                    : qsTr("Загрузить плейлист")
                                     enabled: !soundCloudClient.loading
                                              && soundcloudUrlField.text.trim().length > 0
@@ -1094,9 +1723,9 @@ ApplicationWindow {
 
                                 Label {
                                     Layout.fillWidth: true
-                                    text: qsTr("При загрузке плейлиста локальная библиотека будет заменена. "
-                                               + "Поддерживаются полные и сокращённые ссылки.")
-                                    color: window.palette.mid
+                                    text: qsTr("Вставьте ссылку вида https://soundcloud.com/.../sets/... или ID плейлиста.")
+
+                                    color: window.themeMutedText
                                     font.pixelSize: 12
                                     wrapMode: Text.Wrap
                                 }
@@ -1104,12 +1733,9 @@ ApplicationWindow {
                                 Label {
                                     Layout.fillWidth: true
                                     Layout.topMargin: 6
-                                Label {
-                                    Layout.fillWidth: true
-                                    Layout.topMargin: 6
                                     text: qsTr("SoundCloud client_id (если загрузка не работает)")
                                     font.pixelSize: 12
-                                    color: window.palette.text
+                                    color: window.themeText
                                 }
 
                                 RowLayout {
@@ -1126,7 +1752,7 @@ ApplicationWindow {
                                     }
 
                                     Button {
-                                        text: qsTr("Сохранить")
+                                        text: qsTr("Применить")
                                         enabled: soundcloudClientIdField.text.trim().length > 0
                                         onClicked: {
                                             soundCloudClient.clientId = soundcloudClientIdField.text.trim()
@@ -1137,9 +1763,9 @@ ApplicationWindow {
 
                                 Label {
                                     Layout.fillWidth: true
-                                    text: qsTr("Можно вставить сам client_id или строку/JSON, где он встречается. "
-                                               + "Ключ хранится локально на устройстве.")
-                                    color: window.palette.mid
+                                    text: qsTr("Если треки не грузятся, возьмите client_id из запросов api-v2.soundcloud.com в браузере.")
+
+                                    color: window.themeMutedText
                                     font.pixelSize: 11
                                     wrapMode: Text.Wrap
                                 }
@@ -1158,7 +1784,396 @@ ApplicationWindow {
                                     id: soundcloudErrorLabel
                                     Layout.fillWidth: true
                                     visible: text.length > 0
-                                    color: "#c0392b"
+                                    color: window.themeError
+                                    font.pixelSize: 12
+                                    wrapMode: Text.Wrap
+                                }
+                            }
+                        }
+
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: spotifySettingsLayout.implicitHeight + 24
+                            radius: 8
+                            color: window.themeCard
+                            border.color: window.themeBorder
+                            border.width: 1
+
+                            ColumnLayout {
+                                id: spotifySettingsLayout
+                                anchors.fill: parent
+                                anchors.margins: 12
+                                spacing: 8
+
+                                Label {
+                                    text: qsTr("Spotify")
+                                    font.bold: true
+                                }
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    visible: yearStatsPage.years.length === 0
+                                text: qsTr("Пока нет данных для статистики по годам.")
+                                    color: window.themeMutedText
+                                    font.pixelSize: 12
+                                    wrapMode: Text.Wrap
+                                }
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    Layout.topMargin: 6
+                                    text: qsTr("Spotify access token (необязательно, если клиент уже настроен)")
+                                    font.pixelSize: 12
+                                    color: window.themeText
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+
+                                    TextField {
+                                        id: spotifyTokenField
+                                        Layout.fillWidth: true
+                                        placeholderText: qsTr("Вставьте access token")
+                                        selectByMouse: true
+                                        echoMode: TextInput.PasswordEchoOnEdit
+                                        text: spotifyClient.accessToken
+                                    }
+
+                                    Button {
+                                        text: qsTr("Применить")
+                                        onClicked: {
+                                            spotifyClient.accessToken = spotifyTokenField.text.trim()
+                                        }
+                                    }
+                                }
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Можно вставить Bearer-токен или строку с access_token=... после авторизации вручную.")
+                                    color: window.themeMutedText
+                                    font.pixelSize: 11
+                                    wrapMode: Text.Wrap
+                                }
+
+                                Button {
+                                    Layout.fillWidth: true
+                                    visible: spotifyClient.active
+                                    text: qsTr("Отключить и очистить библиотеку")
+                                    onClicked: {
+                                        spotifyClient.deactivate()
+                                        spotifyErrorLabel.text = ""
+                                    }
+                                }
+
+                                Label {
+                                    id: spotifyErrorLabel
+                                    Layout.fillWidth: true
+                                    visible: text.length > 0
+                                    text: spotifyClient.searchError
+                                    color: window.themeError
+                                    font.pixelSize: 12
+                                    wrapMode: Text.Wrap
+                                }
+                            }
+                        }
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: vkSettingsLayout.implicitHeight + 24
+                            radius: 8
+                            color: window.themeCard
+                            border.color: window.themeBorder
+                            border.width: 1
+
+                            ColumnLayout {
+                                id: vkSettingsLayout
+                                anchors.fill: parent
+                                anchors.margins: 12
+                                spacing: 8
+
+                                Label {
+                                    text: qsTr("Воспроизведение")
+                                    font.bold: true
+                                }
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: qsTr("На desktop вход в VK через браузер не работает. Можно вручную взять web-token из localStorage на vk.ru в Firefox/Zen. " +
+                                               "Откройте vk.ru, F12 -> Console и выполните: " +
+                                               "copy(localStorage['6287487:web_token:login:auth']). " +
+                                               "Если Cookies не помогли, проверьте access_token и повторите попытку.")
+                                    color: window.themeMutedText
+                                    font.pixelSize: 12
+                                    wrapMode: Text.Wrap
+                                }
+
+                                TextField {
+                                    id: vkCookiePField
+                                    Layout.fillWidth: true
+                                    placeholderText: qsTr("Cookie p")
+                                    selectByMouse: true
+                                    echoMode: TextInput.PasswordEchoOnEdit
+                                    inputMethodHints: Qt.ImhNoPredictiveText
+                                    text: vkClient.webCookieP
+                                }
+
+                                TextField {
+                                    id: vkCookieRemixsidField
+                                    Layout.fillWidth: true
+                                    placeholderText: qsTr("remixsid cookie (необязательно)")
+                                    selectByMouse: true
+                                    echoMode: TextInput.PasswordEchoOnEdit
+                                    inputMethodHints: Qt.ImhNoPredictiveText
+                                    text: vkClient.webCookieRemixsid
+                                }
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Берётся из браузера (Firefox/Zen): vk.ru -> F12 -> Network -> запрос к api.vk.ru -> Request Headers -> Cookie. Нужны поля p и remixsid.")
+                                    color: window.themeMutedText
+                                    font.pixelSize: 11
+                                    wrapMode: Text.Wrap
+
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: vkClient.loginSupported
+                                          ? qsTr("На Android вход в VK через браузер может не работать. Используйте ручной ввод web-token. " +
+                                                 "Можно взять token из localStorage на vk.ru/music -> Console -> " +
+                                                 "copy(localStorage['6287487:web_token:login:auth']).")
+                                          : qsTr("Если cookies не дают web-token из localStorage: " +
+                                                 "откройте vk.ru/music, откройте Console (F12) и выполните: " +
+                                                 "copy(localStorage['6287487:web_token:login:auth']) — вставьте JSON. " +
+                                                 "Если token начинается с anonym., он не подойдёт.")
+                                }
+                                TextField {
+                                    id: vkWebTokenField
+                                    Layout.fillWidth: true
+                                    placeholderText: qsTr("Web-token (vk1.a...)")
+                                    selectByMouse: true
+                                    echoMode: TextInput.PasswordEchoOnEdit
+                                    inputMethodHints: Qt.ImhNoPredictiveText
+                                    text: vkClient.webToken
+                                }
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Web-token используется для поиска и воспроизведения. Если он есть, cookies/access_token не обязательны.")
+
+                                    color: window.themeMutedText
+                                    font.pixelSize: 11
+                                    wrapMode: Text.Wrap
+                                }
+
+                                TextField {
+                                    id: vkAccessTokenField
+                                    Layout.fillWidth: true
+                                    placeholderText: qsTr("VK access token (необязательно)")
+                                    selectByMouse: true
+                                    echoMode: TextInput.PasswordEchoOnEdit
+                                    inputMethodHints: Qt.ImhNoPredictiveText
+                                    text: vkClient.accessToken
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+
+                                    Button {
+                                        Layout.fillWidth: true
+                                        text: qsTr("Сохранить")
+                                        enabled: vkCookieRemixsidField.text.trim().length > 0
+                                                 || vkWebTokenField.text.trim().length > 0
+                                                 || vkAccessTokenField.text.trim().length > 0
+                                        onClicked: {
+                                            vkClient.webCookieP =
+                                                vkCookiePField.text.trim()
+                                            vkClient.webCookieRemixsid =
+                                                vkCookieRemixsidField.text.trim()
+                                            vkClient.webToken =
+                                                vkWebTokenField.text.trim()
+                                            vkClient.accessToken =
+                                                vkAccessTokenField.text.trim()
+                                            if (vkClient.webToken.toLowerCase()
+                                                    .startsWith("anonym.")) {
+                                                vkErrorLabel.text =
+                                                    qsTr("Внимание, токен начинается с anonym.: VK вернул гостевой токен. " +
+                                                         "Возьмите web-token из localStorage['6287487:web_token:login:auth'].")
+                                            } else {
+                                                vkErrorLabel.text = qsTr("Данные сохранены.")
+                                            }
+                                            if (window.vkSearchEnabled)
+                                                window.applySearch()
+                                        }
+                                    }
+
+                                    Button {
+                                        visible: vkClient.webCookieP.length > 0
+                                                 || vkClient.webCookieRemixsid.length > 0
+                                                 || vkClient.webToken.length > 0
+                                                 || vkClient.accessToken.length > 0
+                                        text: qsTr("Очистить")
+                                        onClicked: {
+                                            vkClient.webCookieP = ""
+                                            vkClient.webCookieRemixsid = ""
+                                            vkClient.webToken = ""
+                                            vkClient.accessToken = ""
+                                            vkCookiePField.text = ""
+                                            vkCookieRemixsidField.text = ""
+                                            vkWebTokenField.text = ""
+                                            vkAccessTokenField.text = ""
+                                            vkErrorLabel.text = ""
+                                            if (window.vkSearchEnabled)
+                                                window.applySearch()
+                                        }
+                                    }
+                                }
+
+                                Button {
+                                    Layout.fillWidth: true
+                                    visible: vkClient.loginSupported
+                                    enabled: !vkClient.loginInProgress
+                                    text: vkClient.loginInProgress
+                                          ? qsTr("Вход в VK...")
+                                          : qsTr("Войти в VK (браузер)")
+                                    onClicked: vkClient.loginInBrowser()
+                                }
+
+                                Button {
+                                    Layout.fillWidth: true
+                                    visible: !vkClient.loginSupported
+                                    text: qsTr("Взять web-token из браузера")
+                                    onClicked: {
+                                        if (vkClient.importBrowserToken()) {
+                                            vkWebTokenField.text = vkClient.webToken
+                                            vkErrorLabel.text =
+                                                qsTr("Ок: импортирован web-token.")
+                                            if (window.vkSearchEnabled)
+                                                window.applySearch()
+                                        } else {
+                                            vkErrorLabel.text =
+                                                qsTr("Токен не найден в браузере. "
+                                                     + "Войдите в vk.ru в Firefox или Zen и "
+                                                     + "попробуйте снова.")
+                                        }
+                                    }
+                                }
+
+                                Button {
+                                    Layout.fillWidth: true
+                                    visible: vkClient.active
+                                    text: qsTr("Вернуться к локальной библиотеке")
+                                    onClicked: {
+                                        vkClient.deactivate()
+                                        vkErrorLabel.text = ""
+                                    }
+                                }
+
+                                Connections {
+                                    target: vkClient
+                                    function onWebTokenChanged() {
+                                        if (vkClient.webToken.length > 0)
+                                            vkWebTokenField.text = vkClient.webToken
+                                    }
+                                    function onLoginInProgressChanged() {
+                                        if (!vkClient.loginInProgress
+                                                && vkClient.webToken.length > 0) {
+                                            vkWebTokenField.text = vkClient.webToken
+                                            vkErrorLabel.text = qsTr("Ок: импортирован web-token.")
+                                            if (window.vkSearchEnabled)
+                                                window.applySearch()
+                                        }
+                                    }
+                                    function onSearchErrorChanged() {
+                                        if (vkClient.searchError.length > 0)
+                                            vkErrorLabel.text = vkClient.searchError
+                                    }
+                                }
+                                Label {
+                                    id: vkErrorLabel
+                                    Layout.fillWidth: true
+                                    visible: text.length > 0
+                                    color: text === qsTr("—")
+                                                   || text === qsTr("Ок: импортирован web-token.")
+                                           ? window.themeMutedText : window.themeError
+                                    font.pixelSize: 12
+                                    wrapMode: Text.Wrap
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: downloadSettingsLayout.implicitHeight + 24
+                            radius: 8
+                            color: window.themeCard
+                            border.color: window.themeBorder
+                            border.width: 1
+
+                            ColumnLayout {
+                                id: downloadSettingsLayout
+                                anchors.fill: parent
+                                anchors.margins: 12
+                                spacing: 8
+
+                                Label {
+                                    text: qsTr("Загрузки")
+                                    font.bold: true
+                                }
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Папка для скачанных треков.")
+                                    color: downloader.hasFolder ? window.themeMutedText
+                                                                : window.themeError
+                                    font.pixelSize: 12
+                                    wrapMode: Text.Wrap
+                                }
+
+                                Button {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Выбрать папку для загрузок")
+                                    onClicked: downloader.chooseDownloadFolder()
+                                }
+
+                                Button {
+                                    Layout.fillWidth: true
+                                    visible: downloader.hasFolder
+                                    enabled: !downloader.indexScanning
+                                    text: downloader.indexScanning
+                                          ? qsTr("Проверка папки загрузок...")
+                                          : qsTr("Проверить папку загрузок")
+                                    onClicked: downloader.refreshDownloadIndex()
+                                }
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Скачано треков: %1").arg(downloader.downloadedCount)
+                                    color: window.themeMutedText
+                                    font.pixelSize: 12
+                                    wrapMode: Text.Wrap
+                                }
+
+                                // Состояние выдвижной панели поиска.
+                                // '>?:? ??"->?  --" -'"" -''><??
+                                // Кнопка очереди — справа в плеере.
+                                Button {
+                                    Layout.fillWidth: true
+                                    visible: downloader.downloadedKeys.length > 0
+                                    text: qsTr("Очистить список загрузок")
+                                    onClicked: downloader.clearDownloadedHistory()
+                                }
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    visible: text.length > 0
+                                    text: downloader.errorText.length > 0
+                                          ? downloader.errorText
+                                          : downloader.statusText
+                                    color: downloader.errorText.length > 0
+                                           ? window.themeError
+                                           : window.themeMutedText
                                     font.pixelSize: 12
                                     wrapMode: Text.Wrap
                                 }
@@ -1169,7 +2184,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             Layout.topMargin: 4
                             text: qsTr("SomeSic 0.1\nМузыкальный каталог и плеер.")
-                            color: window.palette.mid
+                            color: window.themeMutedText
                             font.pixelSize: 12
                             horizontalAlignment: Text.AlignHCenter
                             wrapMode: Text.Wrap
@@ -1185,8 +2200,10 @@ ApplicationWindow {
             Dialog {
                 id: resetStatsDialog
                 parent: Overlay.overlay
-                anchors.centerIn: Overlay.overlay
-                width: Math.min(360, settingsPage.width - 48)
+                // implicitHeight (-''"-'':' QML -'' -"?"), -????"
+                x: Math.round((parent.width - width) / 2)
+                y: Math.round((parent.height - height) / 2)
+                width: Math.min(360, window.width - 48)
                 modal: true
                 title: qsTr("Сбросить статистику?")
                 standardButtons: Dialog.Yes | Dialog.No
@@ -1202,14 +2219,15 @@ ApplicationWindow {
             }
         }
 
-        // --- Статистика за год (въезжает справа налево) ---
+        }
+        // --- Поиск (выезжает сверху вниз) ---
         Item {
             id: yearStatsPage
             width: root.width
             height: root.height
             x: open ? 0 : width
             z: 110
-            visible: x < width - 0.5
+            visible: open || x < width - 0.5
 
             property bool open: false
             property var years: []
@@ -1246,7 +2264,7 @@ ApplicationWindow {
 
             Rectangle {
                 anchors.fill: parent
-                color: window.palette.window
+                color: window.themeBackground
             }
 
             ColumnLayout {
@@ -1264,13 +2282,14 @@ ApplicationWindow {
 
                     ToolButton {
                         id: yearStatsBackButton
-                        text: "←"
+                        text: "\u2190"
                         font.pixelSize: 18
                         onClicked: yearStatsPage.closePage()
                         ToolTip.visible: hovered
                         ToolTip.delay: 500
-                        ToolTip.text: qsTr("Назад к статистике")
-                        Accessible.name: qsTr("Назад к статистике")
+                        ToolTip.text: yearStatsPage.selectedYear >= 0
+                                      ? qsTr("К поиску лет")
+                                      : qsTr("Назад к статистике")
                     }
 
                     Label {
@@ -1281,7 +2300,6 @@ ApplicationWindow {
                               : qsTr("Статистика за год")
                         font.pixelSize: 18
                         font.bold: true
-                        horizontalAlignment: Text.AlignHCenter
                         elide: Text.ElideRight
                     }
 
@@ -1309,6 +2327,7 @@ ApplicationWindow {
                         ColumnLayout {
                             Layout.fillWidth: true
                             visible: yearStatsPage.selectedYear < 0
+                            Layout.preferredHeight: visible ? implicitHeight : 0
                             spacing: 8
 
                             Label {
@@ -1330,17 +2349,19 @@ ApplicationWindow {
 
                             Label {
                                 Layout.fillWidth: true
-                                text: qsTr("Доступны годы с момента установки приложения.")
-                                color: window.palette.mid
+                                visible: yearStatsPage.years.length === 0
+                                text: qsTr("Пока нет данных для статистики по годам.")
+                                color: window.themeMutedText
                                 font.pixelSize: 12
                                 wrapMode: Text.Wrap
                             }
                         }
 
-                        // --- Результаты за выбранный год ---
+                        // --- Статистика за выбранный год ---
                         ColumnLayout {
                             Layout.fillWidth: true
                             visible: yearStatsPage.selectedYear >= 0
+                            Layout.preferredHeight: visible ? implicitHeight : 0
                             spacing: 10
 
                             Button {
@@ -1353,7 +2374,7 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 visible: !yearStatsPage.value("hasData")
                                 text: qsTr("За этот год пока нет прослушиваний.")
-                                color: window.palette.mid
+                                color: window.themeMutedText
                                 wrapMode: Text.Wrap
                             }
 
@@ -1361,8 +2382,8 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: yearTotalLayout.implicitHeight + 20
                                 radius: 8
-                                color: window.palette.button
-                                border.color: window.palette.mid
+                                color: window.themeCard
+                                border.color: window.themeBorder
                                 border.width: 1
 
                                 ColumnLayout {
@@ -1372,19 +2393,99 @@ ApplicationWindow {
                                     spacing: 2
 
                                     Label {
-                                        text: qsTr("Прослушано за год")
-                                        color: window.palette.mid
+                                        text: qsTr("Всего прослушиваний")
+                                        color: window.themeMutedText
                                         font.pixelSize: 12
                                     }
                                     Label {
-                                        text: qsTr("Треков: %1").arg(yearStatsPage.value("plays"))
+                                        text: yearStatsPage.value("plays")
                                         font.pixelSize: 22
                                         font.bold: true
                                     }
                                     Label {
                                         text: window.formatDuration(yearStatsPage.value("milliseconds"))
-                                        color: window.palette.mid
+                                        color: window.themeMutedText
                                         font.pixelSize: 13
+                                    }
+                                }
+                            }
+
+                            // Состояние выдвижной панели поиска.
+                            GridLayout {
+                                Layout.fillWidth: true
+                                columns: 2
+                                rowSpacing: 8
+                                columnSpacing: 8
+
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 92
+                                    radius: 8
+                                    color: window.themeCard
+                                    border.color: window.themeBorder
+                                    border.width: 1
+
+                                    ColumnLayout {
+                                        anchors.fill: parent
+                                        anchors.margins: 10
+                                        spacing: 2
+
+                                        Label {
+                                            text: qsTr("SoundCloud")
+                                            font.bold: true
+                                            font.pixelSize: 13
+                                        }
+                                        Label {
+                                            text: qsTr("Прослушиваний: %1")
+                                                  .arg(yearStatsPage.value("soundcloudPlays"))
+                                            font.pixelSize: 16
+                                            font.bold: true
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
+                                            text: window.formatDuration(
+                                                      yearStatsPage.value("soundcloudMilliseconds"))
+                                            color: window.themeMutedText
+                                            font.pixelSize: 11
+                                            elide: Text.ElideRight
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 92
+                                    radius: 8
+                                    color: window.themeCard
+                                    border.color: window.themeBorder
+                                    border.width: 1
+
+                                    ColumnLayout {
+                                        anchors.fill: parent
+                                        anchors.margins: 10
+                                        spacing: 2
+
+                                        Label {
+                                            text: qsTr("Воспроизведение")
+                                            font.bold: true
+                                            font.pixelSize: 13
+                                        }
+                                        Label {
+                                            text: qsTr("Прослушиваний: %1")
+                                                  .arg(yearStatsPage.value("localPlays"))
+                                            font.pixelSize: 16
+                                            font.bold: true
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
+                                            text: window.formatDuration(
+                                                      yearStatsPage.value("localMilliseconds"))
+                                            color: window.themeMutedText
+                                            font.pixelSize: 11
+                                            elide: Text.ElideRight
+                                        }
                                     }
                                 }
                             }
@@ -1393,8 +2494,8 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: favoriteArtistLayout.implicitHeight + 20
                                 radius: 8
-                                color: window.palette.button
-                                border.color: window.palette.mid
+                                color: window.themeCard
+                                border.color: window.themeBorder
                                 border.width: 1
 
                                 ColumnLayout {
@@ -1405,7 +2506,7 @@ ApplicationWindow {
 
                                     Label {
                                         text: qsTr("Любимый исполнитель")
-                                        color: window.palette.mid
+                                        color: window.themeMutedText
                                         font.pixelSize: 12
                                     }
                                     Label {
@@ -1422,7 +2523,7 @@ ApplicationWindow {
                                         visible: yearStatsPage.value("topArtistPlays") > 0
                                         text: qsTr("Прослушиваний: %1")
                                               .arg(yearStatsPage.value("topArtistPlays"))
-                                        color: window.palette.mid
+                                        color: window.themeMutedText
                                         font.pixelSize: 12
                                     }
                                 }
@@ -1432,8 +2533,8 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: favoriteSongLayout.implicitHeight + 20
                                 radius: 8
-                                color: window.palette.button
-                                border.color: window.palette.mid
+                                color: window.themeCard
+                                border.color: window.themeBorder
                                 border.width: 1
 
                                 ColumnLayout {
@@ -1444,7 +2545,7 @@ ApplicationWindow {
 
                                     Label {
                                         text: qsTr("Любимая песня")
-                                        color: window.palette.mid
+                                        color: window.themeMutedText
                                         font.pixelSize: 12
                                     }
                                     Label {
@@ -1462,17 +2563,17 @@ ApplicationWindow {
                                         Layout.minimumWidth: 0
                                         visible: yearStatsPage.value("topSongArtist") !== ""
                                         text: yearStatsPage.value("topSongArtist")
-                                        color: window.palette.mid
+                                        color: window.themeMutedText
                                         font.pixelSize: 13
                                         elide: Text.ElideRight
                                     }
                                     Label {
                                         visible: yearStatsPage.value("topSongPlays") > 0
-                                        text: qsTr("Прослушиваний: %1 · %2")
+                                        text: qsTr("Прослушиваний: %1 за %2")
                                               .arg(yearStatsPage.value("topSongPlays"))
                                               .arg(window.formatDuration(
                                                        yearStatsPage.value("topSongMilliseconds")))
-                                        color: window.palette.mid
+                                        color: window.themeMutedText
                                         font.pixelSize: 12
                                     }
                                 }
@@ -1488,8 +2589,8 @@ ApplicationWindow {
                                     Layout.fillWidth: true
                                     Layout.preferredHeight: 72
                                     radius: 8
-                                    color: window.palette.button
-                                    border.color: window.palette.mid
+                                    color: window.themeCard
+                                    border.color: window.themeBorder
                                     border.width: 1
 
                                     ColumnLayout {
@@ -1505,7 +2606,7 @@ ApplicationWindow {
                                         Label {
                                             Layout.fillWidth: true
                                             text: qsTr("Уникальных треков")
-                                            color: window.palette.mid
+                                            color: window.themeMutedText
                                             font.pixelSize: 11
                                             elide: Text.ElideRight
                                         }
@@ -1516,8 +2617,8 @@ ApplicationWindow {
                                     Layout.fillWidth: true
                                     Layout.preferredHeight: 72
                                     radius: 8
-                                    color: window.palette.button
-                                    border.color: window.palette.mid
+                                    color: window.themeCard
+                                    border.color: window.themeBorder
                                     border.width: 1
 
                                     ColumnLayout {
@@ -1532,8 +2633,8 @@ ApplicationWindow {
                                         }
                                         Label {
                                             Layout.fillWidth: true
-                                            text: qsTr("Исполнителей")
-                                            color: window.palette.mid
+                                            text: qsTr("Уникальных исполнителей")
+                                            color: window.themeMutedText
                                             font.pixelSize: 11
                                             elide: Text.ElideRight
                                         }
@@ -1543,10 +2644,58 @@ ApplicationWindow {
 
                             Rectangle {
                                 Layout.fillWidth: true
+                                Layout.preferredHeight: topSoundCloudLayout.implicitHeight + 20
+                                visible: topSoundCloudRepeater.count > 0
+                                radius: 8
+                                color: window.themeCard
+                                border.color: window.themeBorder
+                                border.width: 1
+
+                                ColumnLayout {
+                                    id: topSoundCloudLayout
+                                    anchors.fill: parent
+                                    anchors.margins: 10
+                                    spacing: 6
+
+                                    Label {
+                                        text: qsTr("Топ SoundCloud песен")
+                                        color: window.themeMutedText
+                                        font.pixelSize: 12
+                                    }
+
+                                    Repeater {
+                                        id: topSoundCloudRepeater
+                                        model: yearStatsPage.value("topSoundCloudSongs")
+
+                                        delegate: RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 8
+
+                                            Label {
+                                                Layout.fillWidth: true
+                                                Layout.minimumWidth: 0
+                                                text: modelData.title + " — " + modelData.artist
+                                                font.pixelSize: 13
+                                                elide: Text.ElideRight
+                                            }
+                                            Label {
+                                                text: qsTr("%1 %2")
+                                                      .arg(modelData.plays)
+                                                      .arg(window.formatDuration(modelData.milliseconds))
+                                                color: window.themeMutedText
+                                                font.pixelSize: 12
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
                                 Layout.preferredHeight: topSongsLayout.implicitHeight + 20
                                 radius: 8
-                                color: window.palette.button
-                                border.color: window.palette.mid
+                                color: window.themeCard
+                                border.color: window.themeBorder
                                 border.width: 1
 
                                 ColumnLayout {
@@ -1556,9 +2705,8 @@ ApplicationWindow {
                                     spacing: 6
 
                                     Label {
-                                        text: qsTr("Топ прослушиваний")
-                                        color: window.palette.mid
-                                        font.pixelSize: 12
+                                        text: qsTr("Топ песен")
+                                        color: window.themeMutedText
                                     }
 
                                     Repeater {
@@ -1577,10 +2725,10 @@ ApplicationWindow {
                                                 elide: Text.ElideRight
                                             }
                                             Label {
-                                                text: qsTr("%1 · %2")
+                                                text: qsTr("%1 %2")
                                                       .arg(modelData.plays)
                                                       .arg(window.formatDuration(modelData.milliseconds))
-                                                color: window.palette.mid
+                                                color: window.themeMutedText
                                                 font.pixelSize: 12
                                             }
                                         }
@@ -1588,8 +2736,8 @@ ApplicationWindow {
 
                                     Label {
                                         visible: topSongsRepeater.count === 0
-                                        text: qsTr("Нет данных")
-                                        color: window.palette.mid
+                                        text: qsTr("Пока нет данных")
+                                        color: window.themeMutedText
                                         font.pixelSize: 12
                                     }
                                 }
@@ -1604,5 +2752,3 @@ ApplicationWindow {
             }
         }
     }
-}
-}
