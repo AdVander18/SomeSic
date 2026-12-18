@@ -52,13 +52,15 @@ signals:
     void changed();
 
 private:
-    struct SongStat
+        struct SongStat
     {
         QString title;
         QString artist;
         qint64 plays = 0;
         qint64 milliseconds = 0;
-        // Трек из SoundCloud (в отличие от локального файла библиотеки).
+        // Source kind: soundcloud/vk/spotify/local/remote.
+        QString sourceKind;
+        // Backward-compat flag.
         bool soundCloud = false;
     };
 
@@ -67,6 +69,7 @@ private:
     static QString storageFilePath();
     static bool isSoundCloudKey(const QString &key);
     static QString extractSoundCloudTrackId(const QString &url);
+    static QString sourceKindForKey(const QString &key, const QString &source = QString());
     QVariantMap summarize(const QVector<const SongStat *> &songs, int year) const;
 
     QHash<int, QHash<QString, SongStat>> m_years;

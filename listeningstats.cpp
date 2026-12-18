@@ -99,51 +99,82 @@ QString ListeningStats::extractSoundCloudTrackId(const QString &url)
     return {};
 }
 
+QString ListeningStats::sourceKindForKey(const QString &key, const QString &source)
+{
+    const QString k = key.trimmed();
+    if (k.startsWith(QStringLiteral("soundcloud:")) || k.startsWith(QStringLiteral("soundcloud-url:")))
+        return QStringLiteral("soundcloud");
+    if (k.startsWith(QStringLiteral("vk:")) || k.startsWith(QStringLiteral("vk-url:")))
+        return QStringLiteral("vk");
+    if (k.startsWith(QStringLiteral("spotify:")) || k.startsWith(QStringLiteral("spotify-url:")))
+        return QStringLiteral("spotify");
+
+    const QString s = source.isEmpty() ? k : source;
+    if (!extractSoundCloudTrackId(s).isEmpty())
+        return QStringLiteral("soundcloud");
+
+    QUrl url(s);
+    const QString host = url.host().toLower();
+    if (host.endsWith(QStringLiteral("vk.com")) || host.endsWith(QStringLiteral("vk.ru"))
+        || host.endsWith(QStringLiteral("userapi.com")) || host.endsWith(QStringLiteral("mycdn.me")))
+        return QStringLiteral("vk");
+    if (host.endsWith(QStringLiteral("spotify.com")) || host.endsWith(QStringLiteral("spotifycdn.com"))
+        || host.endsWith(QStringLiteral("scdn.co")) || host.contains(QStringLiteral("spotify")))
+        return QStringLiteral("spotify");
+    if (host.endsWith(QStringLiteral("soundcloud.com")) || host.endsWith(QStringLiteral("sndcdn.com")))
+        return QStringLiteral("soundcloud");
+
+    const bool remote = s.startsWith(QStringLiteral("http://"), Qt::CaseInsensitive)
+                        || s.startsWith(QStringLiteral("https://"), Qt::CaseInsensitive);
+    return remote ? QStringLiteral("remote") : QStringLiteral("local");
+}
+
 QString ListeningStats::trackKey(const QString &source,
                                  const QString &refreshSource)
 {
-    // refreshSource — стабильный локатор SoundCloud (/media/... или
-    // /tracks/{id}/stream), поэтому id сначала ищем в нём.
-    const QString id = extractSoundCloudTrackId(refreshSource);
+    const QString src = source.trimmed();
+    const QString ref = refreshSource.trimmed();
+
+    // Stable provider keys.
+    if (src.startsWith(QStringLiteral("vk:")) || src.startsWith(QStringLiteral("spotify:"))
+        || src.startsWith(QStringLiteral("soundcloud:")))
+        return src;
+    if (ref.startsWith(QStringLiteral("vk:")) || ref.startsWith(QStringLiteral("spotify:"))
+        || ref.startsWith(QStringLiteral("soundcloud:")))
+        return ref;
+
+    // SoundCloud locator/API URL -> stable track id key.
+    const QString id = extractSoundCloudTrackId(ref);
     if (!id.isEmpty())
         return QStringLiteral("soundcloud:") + id;
-
-    const QString sourceId = extractSoundCloudTrackId(source);
+    const QString sourceId = extractSoundCloudTrackId(src);
     if (!sourceId.isEmpty())
         return QStringLiteral("soundcloud:") + sourceId;
 
-    const bool remote = source.startsWith(QStringLiteral("http://"), Qt::CaseInsensitive)
-                        || source.startsWith(QStringLiteral("https://"), Qt::CaseInsensitive);
-    if (remote || !refreshSource.trimmed().isEmpty()) {
-        // Сетевой трек без распознаваемого id: убираем изменчивые query
-        // (подпись/токен), чтобы хотя бы один и тот же поток не считался
-        // новым треком при каждом запуске.
-        QUrl url(source);
+    const bool remote = src.startsWith(QStringLiteral("http://"), Qt::CaseInsensitive)
+                        || src.startsWith(QStringLiteral("https://"), Qt::CaseInsensitive);
+    if (remote || !ref.isEmpty()) {
+        QUrl url(src);
         if (url.isValid() && !url.scheme().isEmpty())
             url = url.adjusted(QUrl::RemoveQuery | QUrl::RemoveFragment);
 
-        // Прямые MP3-ссылки VK не должны попадать в статистику SoundCloud:
-        // выделяем их отдельным префиксом. Отдельной VK-статистики нет.
-        const QString host = url.host().toLower();
-        if (host.endsWith(QStringLiteral("vk.com"))
-            || host.endsWith(QStringLiteral("vk.ru"))
-            || host.endsWith(QStringLiteral("userapi.com"))
-            || host.endsWith(QStringLiteral("mycdn.me"))) {
+        const QString kind = sourceKindForKey(QString(), url.toString());
+        if (kind == QStringLiteral("vk"))
             return QStringLiteral("vk-url:") + url.toString();
-        }
-
-        return QStringLiteral("soundcloud-url:") + url.toString();
+        if (kind == QStringLiteral("spotify"))
+            return QStringLiteral("spotify-url:") + url.toString();
+        if (kind == QStringLiteral("soundcloud"))
+            return QStringLiteral("soundcloud-url:") + url.toString();
+        return QStringLiteral("remote-url:") + url.toString();
     }
 
-    return source;
+    return src;
 }
 
 bool ListeningStats::isSoundCloudKey(const QString &key)
 {
-    return key.startsWith(QStringLiteral("soundcloud:"))
-           || key.startsWith(QStringLiteral("soundcloud-url:"));
+    return sourceKindForKey(key) == QStringLiteral("soundcloud");
 }
-
 void ListeningStats::load()
 {
     m_years.clear();
@@ -201,15 +232,21 @@ void ListeningStats::load()
             // стабильному ключу, чтобы старые записи SoundCloud тоже
             // группировались по треку.
             QString key = storedKey;
-            if (version >= 2) {
+                        if (version >= 2) {
                 const QJsonValue soundCloudValue =
                     object.value(QStringLiteral("soundcloud"));
                 stat.soundCloud = soundCloudValue.isBool()
                                       ? soundCloudValue.toBool()
                                       : isSoundCloudKey(key);
+                stat.sourceKind = object.value(QStringLiteral("sourceKind")).toString().trimmed();
+                if (stat.sourceKind.isEmpty())
+                    stat.sourceKind = sourceKindForKey(key);
+                if (stat.sourceKind == QStringLiteral("soundcloud"))
+                    stat.soundCloud = true;
             } else {
                 key = trackKey(storedKey);
-                stat.soundCloud = isSoundCloudKey(key);
+                stat.sourceKind = sourceKindForKey(key);
+                stat.soundCloud = stat.sourceKind == QStringLiteral("soundcloud");
             }
 
             auto existing = songs.find(key);
@@ -217,6 +254,8 @@ void ListeningStats::load()
                 existing->plays += stat.plays;
                 existing->milliseconds += stat.milliseconds;
                 existing->soundCloud = existing->soundCloud || stat.soundCloud;
+                if (existing->sourceKind.isEmpty())
+                    existing->sourceKind = stat.sourceKind;
                 if (existing->title.isEmpty())
                     existing->title = stat.title;
                 if (existing->artist.isEmpty())
@@ -258,7 +297,8 @@ void ListeningStats::recordPlay(const QString &source, const QString &title,
     const QString key = trackKey(source, refreshSource);
     const int year = QDate::currentDate().year();
     SongStat &stat = m_years[year][key];
-    stat.soundCloud = isSoundCloudKey(key);
+    stat.sourceKind = sourceKindForKey(key, source);
+    stat.soundCloud = stat.sourceKind == QStringLiteral("soundcloud");
     ++stat.plays;
 
     if (!title.trimmed().isEmpty())
@@ -278,7 +318,8 @@ void ListeningStats::addListeningTime(const QString &source, qint64 milliseconds
     const QString key = trackKey(source, refreshSource);
     const int year = QDate::currentDate().year();
     SongStat &stat = m_years[year][key];
-    stat.soundCloud = isSoundCloudKey(key);
+    stat.sourceKind = sourceKindForKey(key, source);
+    stat.soundCloud = stat.sourceKind == QStringLiteral("soundcloud");
     stat.milliseconds += milliseconds;
     markDirty();
 }
@@ -321,6 +362,10 @@ void ListeningStats::saveNow()
             object.insert(QStringLiteral("plays"), double(stat.plays));
             object.insert(QStringLiteral("milliseconds"), double(stat.milliseconds));
             object.insert(QStringLiteral("soundcloud"), stat.soundCloud);
+            object.insert(QStringLiteral("sourceKind"),
+                          stat.sourceKind.isEmpty()
+                              ? (stat.soundCloud ? QStringLiteral("soundcloud") : QStringLiteral("local"))
+                              : stat.sourceKind);
             songsObject.insert(songIt.key(), object);
         }
         yearsObject.insert(QString::number(yearIt.key()), songsObject);
@@ -383,6 +428,12 @@ QVariantMap ListeningStats::summarize(const QVector<const SongStat *> &songs,
     qint64 soundCloudPlays = 0;
     qint64 soundCloudMilliseconds = 0;
     qint64 soundCloudSongs = 0;
+    qint64 vkPlays = 0;
+    qint64 vkMilliseconds = 0;
+    qint64 vkSongs = 0;
+    qint64 spotifyPlays = 0;
+    qint64 spotifyMilliseconds = 0;
+    qint64 spotifySongs = 0;
     qint64 localPlays = 0;
     qint64 localMilliseconds = 0;
     qint64 localSongs = 0;
@@ -396,11 +447,29 @@ QVariantMap ListeningStats::summarize(const QVector<const SongStat *> &songs,
         totalPlays += stat->plays;
         totalMilliseconds += stat->milliseconds;
 
-        if (stat->soundCloud) {
+        const QString kind = stat->sourceKind.isEmpty()
+                                 ? (stat->soundCloud ? QStringLiteral("soundcloud") : QStringLiteral("local"))
+                                 : stat->sourceKind;
+        if (kind == QStringLiteral("soundcloud")) {
             soundCloudPlays += stat->plays;
             soundCloudMilliseconds += stat->milliseconds;
             ++soundCloudSongs;
+        } else if (kind == QStringLiteral("vk")) {
+            vkPlays += stat->plays;
+            vkMilliseconds += stat->milliseconds;
+            ++vkSongs;
+        } else if (kind == QStringLiteral("spotify")) {
+            spotifyPlays += stat->plays;
+            spotifyMilliseconds += stat->milliseconds;
+            ++spotifySongs;
+        } else if (kind == QStringLiteral("local")) {
+            localPlays += stat->plays;
+            localMilliseconds += stat->milliseconds;
+            ++localSongs;
         } else {
+            // Treat unknown remote as local bucket for backward-compatible totals? No, keep separate by counting as local-like only in totals.
+            // We'll count other/remote as local section? Better: count as local for now-less confusing? No.
+            // Keep in local bucket to avoid losing data in UI that only shows local+services.
             localPlays += stat->plays;
             localMilliseconds += stat->milliseconds;
             ++localSongs;
@@ -445,8 +514,6 @@ QVariantMap ListeningStats::summarize(const QVector<const SongStat *> &songs,
         }
     }
 
-    // Для «любимых» значений без прослушиваний лучше показать пустоту,
-    // чем название случайной песни с нулём.
     if (topArtistPlays == 0)
         topArtist.clear();
 
@@ -464,8 +531,6 @@ QVariantMap ListeningStats::summarize(const QVector<const SongStat *> &songs,
         if (candidates.isEmpty())
             return result;
 
-        // partial_sort дешевле полной сортировки, если за период
-        // накопились тысячи треков.
         const int count = qMin(limit, candidates.size());
         std::partial_sort(candidates.begin(), candidates.begin() + count,
                           candidates.end(), compare);
@@ -484,16 +549,35 @@ QVariantMap ListeningStats::summarize(const QVector<const SongStat *> &songs,
             song.insert(QStringLiteral("plays"), stat->plays);
             song.insert(QStringLiteral("milliseconds"), stat->milliseconds);
             song.insert(QStringLiteral("soundcloud"), stat->soundCloud);
+            song.insert(QStringLiteral("sourceKind"),
+                        stat->sourceKind.isEmpty()
+                            ? (stat->soundCloud ? QStringLiteral("soundcloud") : QStringLiteral("local"))
+                            : stat->sourceKind);
             result.append(song);
         }
         return result;
     };
 
+    const auto kindOf = [](const SongStat *stat) {
+        if (!stat->sourceKind.isEmpty())
+            return stat->sourceKind;
+        return stat->soundCloud ? QStringLiteral("soundcloud") : QStringLiteral("local");
+    };
+
     QVector<const SongStat *> soundCloudOnly;
+    QVector<const SongStat *> vkOnly;
+    QVector<const SongStat *> spotifyOnly;
     soundCloudOnly.reserve(songs.size());
+    vkOnly.reserve(songs.size());
+    spotifyOnly.reserve(songs.size());
     for (const SongStat *stat : songs) {
-        if (stat->soundCloud)
+        const QString kind = kindOf(stat);
+        if (kind == QStringLiteral("soundcloud"))
             soundCloudOnly.append(stat);
+        else if (kind == QStringLiteral("vk"))
+            vkOnly.append(stat);
+        else if (kind == QStringLiteral("spotify"))
+            spotifyOnly.append(stat);
     }
 
     QVariantMap result;
@@ -512,15 +596,21 @@ QVariantMap ListeningStats::summarize(const QVector<const SongStat *> &songs,
     result.insert(QStringLiteral("soundcloudPlays"), soundCloudPlays);
     result.insert(QStringLiteral("soundcloudMilliseconds"), soundCloudMilliseconds);
     result.insert(QStringLiteral("soundcloudSongs"), soundCloudSongs);
+    result.insert(QStringLiteral("vkPlays"), vkPlays);
+    result.insert(QStringLiteral("vkMilliseconds"), vkMilliseconds);
+    result.insert(QStringLiteral("vkSongs"), vkSongs);
+    result.insert(QStringLiteral("spotifyPlays"), spotifyPlays);
+    result.insert(QStringLiteral("spotifyMilliseconds"), spotifyMilliseconds);
+    result.insert(QStringLiteral("spotifySongs"), spotifySongs);
     result.insert(QStringLiteral("localPlays"), localPlays);
     result.insert(QStringLiteral("localMilliseconds"), localMilliseconds);
     result.insert(QStringLiteral("localSongs"), localSongs);
     result.insert(QStringLiteral("topSongs"), buildTopSongs(songs, 5));
-    result.insert(QStringLiteral("topSoundCloudSongs"),
-                  buildTopSongs(soundCloudOnly, 5));
+    result.insert(QStringLiteral("topSoundCloudSongs"), buildTopSongs(soundCloudOnly, 5));
+    result.insert(QStringLiteral("topVkSongs"), buildTopSongs(vkOnly, 5));
+    result.insert(QStringLiteral("topSpotifySongs"), buildTopSongs(spotifyOnly, 5));
     return result;
 }
-
 QVariantMap ListeningStats::yearStatistics(int year) const
 {
     QVector<const SongStat *> songs;
