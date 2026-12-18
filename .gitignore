@@ -82,3 +82,11 @@ CMakeLists.txt.user*
 .uic/
 /build*/
 /.qtcreator/
+# Local logs / temp outputs
+_p2_err.txt
+_p2_out.txt
+build-spotify.log
+build-spotify2.log
+moc_err.txt
+moc_out.txt
+*.log
