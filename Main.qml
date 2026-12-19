@@ -2042,19 +2042,60 @@ function setSearchOpen(open) {
                                 spacing: 8
 
                                 Label {
-                                    text: qsTr("Воспроизведение")
+                                    text: qsTr("VK")
                                     font.bold: true
                                 }
 
                                 Label {
                                     Layout.fillWidth: true
                                     text: qsTr("На desktop вход в VK через браузер не работает. Можно вручную взять web-token из localStorage на vk.ru в Firefox/Zen. " +
-                                               "Откройте vk.ru, F12 -> Console и выполните: " +
-                                               "copy(localStorage['6287487:web_token:login:auth']). " +
+                                               "Откройте vk.ru, F12 -> Console и выполните команду ниже. " +
                                                "Если Cookies не помогли, проверьте access_token и повторите попытку.")
                                     color: window.themeMutedText
                                     font.pixelSize: 12
                                     wrapMode: Text.Wrap
+                                }
+
+                                TextEdit {
+                                    id: vkDesktopCopyCommand
+                                    Layout.fillWidth: true
+                                    readOnly: true
+                                    selectByMouse: true
+                                    text: "copy(localStorage['6287487:web_token:login:auth'])"
+                                    color: window.themeAccent
+                                    font.pixelSize: 12
+                                    font.family: "Consolas"
+                                    wrapMode: Text.Wrap
+                                    selectionColor: window.themeAccent
+                                    selectedTextColor: "#ffffff"
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            vkDesktopCopyCommand.selectAll()
+                                            vkDesktopCopyCommand.copy()
+                                            vkDesktopCopyCommand.deselect()
+                                            vkDesktopCopyHint.visible = true
+                                            vkDesktopCopyHintTimer.restart()
+                                        }
+                                    }
+                                }
+
+                                Label {
+                                    id: vkDesktopCopyHint
+                                    Layout.fillWidth: true
+                                    visible: false
+                                    text: qsTr("Скопировано")
+                                    color: window.themeMutedText
+                                    font.pixelSize: 11
+                                }
+
+                                Timer {
+                                    id: vkDesktopCopyHintTimer
+                                    interval: 1500
+                                    repeat: false
+                                    onTriggered: vkDesktopCopyHint.visible = false
                                 }
 
                                 TextField {
@@ -2087,14 +2128,53 @@ function setSearchOpen(open) {
                                 }
                                 Label {
                                     Layout.fillWidth: true
-                                    text: vkClient.loginSupported
-                                          ? qsTr("На Android вход в VK через браузер может не работать. Используйте ручной ввод web-token. " +
-                                                 "Можно взять token из localStorage на vk.ru/music -> Console -> " +
-                                                 "copy(localStorage['6287487:web_token:login:auth']).")
-                                          : qsTr("Если cookies не дают web-token из localStorage: " +
-                                                 "откройте vk.ru/music, откройте Console (F12) и выполните: " +
-                                                 "copy(localStorage['6287487:web_token:login:auth']) — вставьте JSON. " +
-                                                 "Если token начинается с anonym., он не подойдёт.")
+                                    text: qsTr ("На Android вход в VK через браузер может не работать. Используйте ручной ввод web-token. " +
+                                                 "Можно взять token из localStorage на vk.ru/music -> Console и выполнить команду ниже.")
+                                    color: window.themeMutedText
+                                    font.pixelSize: 12
+                                    wrapMode: Text.Wrap
+                                }
+
+                                TextEdit {
+                                    id: vkAndroidCopyCommand
+                                    Layout.fillWidth: true
+                                    readOnly: true
+                                    selectByMouse: true
+                                    text: "copy(localStorage['6287487:web_token:login:auth'])"
+                                    color: window.themeAccent
+                                    font.pixelSize: 12
+                                    font.family: "Consolas"
+                                    wrapMode: Text.Wrap
+                                    selectionColor: window.themeAccent
+                                    selectedTextColor: "#ffffff"
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            vkAndroidCopyCommand.selectAll()
+                                            vkAndroidCopyCommand.copy()
+                                            vkAndroidCopyCommand.deselect()
+                                            vkAndroidCopyHint.visible = true
+                                            vkAndroidCopyHintTimer.restart()
+                                        }
+                                    }
+                                }
+
+                                Label {
+                                    id: vkAndroidCopyHint
+                                    Layout.fillWidth: true
+                                    visible: false
+                                    text: qsTr("Скопировано")
+                                    color: window.themeMutedText
+                                    font.pixelSize: 11
+                                }
+
+                                Timer {
+                                    id: vkAndroidCopyHintTimer
+                                    interval: 1500
+                                    repeat: false
+                                    onTriggered: vkAndroidCopyHint.visible = false
                                 }
                                 TextField {
                                     id: vkWebTokenField
