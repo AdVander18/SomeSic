@@ -351,7 +351,7 @@ function setSearchOpen(open) {
                         // Состояние выдвижной панели поиска.
                         ToolButton {
                             id: sourceFilterButton
-                            text: "\u2630"
+                            text: "\u2261"
                             font.pixelSize: 18
                             highlighted: window.sourceListOpen
                             onClicked: window.sourceListOpen = !window.sourceListOpen
@@ -891,7 +891,7 @@ function setSearchOpen(open) {
 
                         // Кнопка очереди — справа в плеере.
                         Button {
-                            text: "\u2630"
+                            text: "\u2261"
                             highlighted: playerContainer.playlistExpanded
                             onClicked: playerContainer.playlistExpanded =
                                        !playerContainer.playlistExpanded
@@ -944,7 +944,7 @@ function setSearchOpen(open) {
 
                         Button {
                             Layout.fillWidth: true
-                            text: "⏮"
+                            text: "|<"
                             enabled: player.hasTrack
                             onClicked: player.playPrevious()
                             Accessible.name: qsTr("Предыдущий трек")
@@ -952,7 +952,7 @@ function setSearchOpen(open) {
 
                         Button {
                             Layout.fillWidth: true
-                            text: player.playing ? "❚❚" : "▶"
+                            text: player.playing ? "||" : ">"
                             font.pixelSize: 18
                             onClicked: player.togglePlayPause()
                             Accessible.name: player.playing ? qsTr("Пауза")
@@ -961,7 +961,7 @@ function setSearchOpen(open) {
 
                         Button {
                             Layout.fillWidth: true
-                            text: "▶|"
+                            text: ">|"
                             enabled: player.hasTrack
                             onClicked: player.playNext()
                             Accessible.name: qsTr("Следующий трек")
@@ -969,7 +969,7 @@ function setSearchOpen(open) {
 
                         Button {
                             Layout.fillWidth: true
-                            text: "🔀"
+                            text: "<>"
                             enabled: player.hasTrack
                             highlighted: player.shuffleEnabled
                             onClicked: player.toggleShuffle()
@@ -1849,7 +1849,7 @@ function setSearchOpen(open) {
                                 spacing: 8
 
                                 Label {
-                                    text: qsTr("Воспроизведение")
+                                    text: qsTr("SoundCloud")
                                     font.bold: true
                                 }
 
