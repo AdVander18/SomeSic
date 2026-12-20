@@ -274,6 +274,132 @@ ApplicationWindow {
             ctx.lineTo(5, 13)
             ctx.stroke()
             break
+        case "download":
+            ctx.beginPath()
+            ctx.moveTo(9, 2)
+            ctx.lineTo(9, 11)
+            ctx.moveTo(5.5, 7.5)
+            ctx.lineTo(9, 11)
+            ctx.lineTo(12.5, 7.5)
+            ctx.moveTo(2.5, 13)
+            ctx.lineTo(2.5, 15.5)
+            ctx.lineTo(15.5, 15.5)
+            ctx.lineTo(15.5, 13)
+            ctx.stroke()
+            break
+        case "downloading":
+            ctx.beginPath()
+            ctx.arc(9, 9, 6.5, 0, Math.PI * 2)
+            ctx.moveTo(9, 5)
+            ctx.lineTo(9, 9)
+            ctx.lineTo(12, 10.5)
+            ctx.stroke()
+            break
+        case "downloaded":
+            ctx.beginPath()
+            ctx.arc(9, 9, 6.5, 0, Math.PI * 2)
+            ctx.stroke()
+            ctx.beginPath()
+            ctx.moveTo(5.5, 9)
+            ctx.lineTo(8, 11.5)
+            ctx.lineTo(12.5, 6.5)
+            ctx.stroke()
+            break
+        }
+    }
+
+    // Кнопка скачивания: тот же круглый стиль, что у кнопок плеера/настроек.
+    Component {
+        id: downloadButtonComponent
+
+        Item {
+            id: downloadButton
+            property string trackTitle: ""
+            property string trackArtist: ""
+            property string trackSource: ""
+            property string refreshSource: ""
+            property string downloadSource: ""
+            property string downloadKey: ""
+            property bool highlightedRow: false
+
+            readonly property string trackKey:
+                downloadKey.length > 0 ? downloadKey : trackSource
+            readonly property bool downloading:
+                downloader.downloadingKeys.indexOf(trackKey) !== -1
+            readonly property bool downloaded:
+                downloader.indexVersion >= 0
+                && downloader.isDownloaded(trackKey, trackTitle, trackArtist)
+
+            readonly property string iconName: downloading ? "downloading"
+                                                          : (downloaded ? "downloaded" : "download")
+            readonly property color iconColor: downloading ? window.themeMutedText
+                                                          : (downloadButton.downloaded || highlightedRow
+                                                             ? window.themeAccent
+                                                             : window.themeText)
+
+            Layout.preferredWidth: 44
+            Layout.preferredHeight: 44
+            implicitWidth: 44
+            implicitHeight: 44
+            Layout.alignment: Qt.AlignVCenter
+            opacity: downloaded ? 0.5 : 1.0
+            Accessible.role: Accessible.Button
+            Accessible.name: downloaded ? qsTr("Уже скачано")
+                                        : (downloading ? qsTr("Скачивается")
+                                                       : qsTr("Скачать трек"))
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: 36; height: 36; radius: 18
+                color: {
+                    if (downloadMouse.pressed)
+                        return Qt.rgba(window.themeAccent.r, window.themeAccent.g, window.themeAccent.b, 0.22)
+                    if (downloadButton.downloaded)
+                        return Qt.rgba(window.themeAccent.r, window.themeAccent.g, window.themeAccent.b, 0.16)
+                    if (downloadMouse.containsMouse)
+                        return Qt.rgba(window.themeAccent.r, window.themeAccent.g, window.themeAccent.b, 0.10)
+                    return window.themeCard
+                }
+                border.color: (downloadMouse.pressed || downloadButton.downloaded)
+                              ? window.themeAccent : window.themeBorder
+                border.width: 1
+                scale: downloadMouse.pressed ? 0.96 : 1.0
+                Behavior on scale { NumberAnimation { duration: 70; easing.type: Easing.OutQuad } }
+
+                Canvas {
+                    id: downloadIcon
+                    anchors.centerIn: parent
+                    width: 18; height: 18
+                    antialiasing: true
+                    onPaint: window.paintRoundIcon(getContext("2d"), downloadButton.iconName,
+                                                   downloadButton.iconColor)
+                    Component.onCompleted: requestPaint()
+                }
+            }
+
+            MouseArea {
+                id: downloadMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                enabled: !downloadButton.downloading && !downloadButton.downloaded
+                onClicked: downloader.downloadSong(
+                               downloadButton.trackTitle,
+                               downloadButton.trackArtist,
+                               downloadButton.trackSource,
+                               downloadButton.refreshSource,
+                               downloadButton.downloadSource,
+                               downloadButton.downloadKey)
+            }
+
+            ToolTip.visible: downloadMouse.containsMouse
+            ToolTip.delay: 500
+            ToolTip.text: downloadButton.downloaded ? qsTr("Уже скачано")
+                                                    : (downloadButton.downloading
+                                                       ? qsTr("Скачивается")
+                                                       : qsTr("Скачать трек"))
+
+            onIconColorChanged: downloadIcon.requestPaint()
+            onIconNameChanged: downloadIcon.requestPaint()
         }
     }
 
@@ -1017,37 +1143,36 @@ function setSearchOpen(open) {
                                             }
                                         }
 
-                                        // Состояние выдвижной панели поиска.
-                                        // "'>??::- -'?" ?'?? " >">?:?? -?: ''?
-                                        ToolButton {
+                                        Loader {
+                                            id: songDownloadLoader
+                                            sourceComponent: downloadButtonComponent
                                             visible: window.remoteSearchActive
-                                            // ??- ?'?? ''???? -'"", ???? ?'?? -?:? " ??'::
-                                            text: songDelegate.downloading ? "\u23F3"
-                                                                          : (songDelegate.downloaded ? "\u2713" : "\u2B07")
-                                            font.pixelSize: songDelegate.downloaded ? 18 : 14
-                                            opacity: songDelegate.downloaded
-                                                     && !songDelegate.downloading ? 0.45 : 1.0
-                                            enabled: !songDelegate.downloading
-                                                     && !songDelegate.downloaded
-                                            palette.buttonText: songDelegate.highlighted
-                                                                ? window.themeOnAccent
-                                                                : window.themeText
+                                            Layout.preferredWidth: 44
+                                            Layout.preferredHeight: 44
                                             Layout.alignment: Qt.AlignVCenter
-                                            onClicked: downloader.downloadSong(
-                                                           songDelegate.title,
-                                                           songDelegate.artist,
-                                                           songDelegate.source,
-                                                           songDelegate.refreshSource,
-                                                           songDelegate.downloadSource,
-                                                           songDelegate.downloadKey)
-                                            ToolTip.visible: hovered && enabled
-                                            ToolTip.delay: 500
-                                            ToolTip.text: window.searchOpen
-                                            Accessible.name: songDelegate.downloaded
-                                                             ? qsTr("Уже скачано")
-                                                             : (songDelegate.downloading
-                                                                ? qsTr("Скачивается")
-                                                                : qsTr("Скачать трек"))
+                                            property string trackTitle: songDelegate.title
+                                            property string trackArtist: songDelegate.artist
+                                            property string trackSource: songDelegate.source
+                                            property string refreshSource: songDelegate.refreshSource
+                                            property string downloadSource: songDelegate.downloadSource
+                                            property string downloadKey: songDelegate.downloadKey
+                                            property bool highlightedRow: songDelegate.highlighted
+
+                                            onLoaded: {
+                                                item.trackTitle = trackTitle
+                                                item.trackArtist = trackArtist
+                                                item.trackSource = trackSource
+                                                item.refreshSource = refreshSource
+                                                item.downloadSource = downloadSource
+                                                item.downloadKey = downloadKey
+                                            }
+
+                                            Binding {
+                                                target: songDownloadLoader.item
+                                                property: "highlightedRow"
+                                                value: songDelegate.highlighted
+                                                when: songDownloadLoader.item !== null
+                                            }
                                         }
                                     }
                                 }
@@ -1080,14 +1205,168 @@ function setSearchOpen(open) {
                 }
 
                 Item {
-                    // Раздел справа: пустой, под будущее наполнение.
-                    Label {
-                        anchors.centerIn: parent
-                        width: parent.width - 32
-                        horizontalAlignment: Text.AlignHCenter
-                        wrapMode: Text.Wrap
-                        color: window.themeMutedText
-                        text: qsTr("Раздел пока пуст")
+                    // Второй раздел: плейлист SoundCloud (вставка ссылки + список треков).
+                    ColumnLayout {
+                        anchors.fill: parent
+                        spacing: 8
+
+                        Label {
+                            Layout.fillWidth: true
+                            text: soundCloudClient.playlistModel.totalCount > 0
+                                  ? qsTr("SoundCloud плейлист (%1)").arg(soundCloudClient.playlistModel.totalCount)
+                                  : qsTr("SoundCloud плейлист")
+                            font.pixelSize: 16
+                            font.bold: true
+                            color: window.themeText
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+
+                            TextField {
+                                id: soundcloudPlaylistUrlField
+                                Layout.fillWidth: true
+                                placeholderText: qsTr("Ссылка или ID плейлиста SoundCloud")
+                                selectByMouse: true
+                                inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoPredictiveText
+                            }
+
+                            Button {
+                                text: soundCloudClient.loading ? qsTr("Загрузка...") : qsTr("Загрузить")
+                                enabled: !soundCloudClient.loading
+                                         && soundcloudPlaylistUrlField.text.trim().length > 0
+                                onClicked: soundCloudClient.loadPlaylist(soundcloudPlaylistUrlField.text.trim())
+                            }
+                        }
+
+                        Label {
+                            Layout.fillWidth: true
+                            visible: soundcloudPlaylistErrorLabel.text.length === 0
+                            text: qsTr("Вставьте ссылку вида https://soundcloud.com/.../sets/... или ID плейлиста.")
+                            color: window.themeMutedText
+                            font.pixelSize: 12
+                            wrapMode: Text.Wrap
+                        }
+
+                        Label {
+                            id: soundcloudPlaylistErrorLabel
+                            Layout.fillWidth: true
+                            visible: text.length > 0
+                            color: window.themeError
+                            font.pixelSize: 12
+                            wrapMode: Text.Wrap
+                        }
+
+                        Item {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+
+                            ListView {
+                                id: soundcloudPlaylistView
+                                anchors.fill: parent
+                                clip: true
+                                boundsBehavior: Flickable.StopAtBounds
+                                model: soundCloudClient.playlistModel
+                                ScrollBar.vertical: ScrollBar { }
+
+                                delegate: ItemDelegate {
+                                    id: playlistDelegate
+                                    required property int index
+                                    required property string title
+                                    required property string artist
+                                    required property string source
+                                    required property string refreshSource
+                                    required property string downloadSource
+                                    required property string downloadKey
+
+                                    readonly property string trackKey:
+                                        downloadKey.length > 0 ? downloadKey : source
+                                    readonly property bool downloading:
+                                        downloader.downloadingKeys.indexOf(trackKey) !== -1
+                                    readonly property bool downloaded:
+                                        downloader.indexVersion >= 0
+                                        && downloader.isDownloaded(trackKey, title, artist)
+
+                                    width: soundcloudPlaylistView.width
+                                    highlighted: player.source === source
+                                    onClicked: soundCloudClient.playPlaylistTrack(index)
+
+                                    contentItem: RowLayout {
+                                        spacing: 4
+
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
+                                            spacing: 2
+
+                                            Text {
+                                                Layout.fillWidth: true
+                                                Layout.minimumWidth: 0
+                                                text: title
+                                                color: playlistDelegate.highlighted ? window.themeOnAccent
+                                                                                    : window.themeText
+                                                font.bold: true
+                                                elide: Text.ElideRight
+                                            }
+
+                                            Text {
+                                                Layout.fillWidth: true
+                                                Layout.minimumWidth: 0
+                                                text: artist
+                                                font.pixelSize: 12
+                                                color: playlistDelegate.highlighted ? window.themeOnAccent
+                                                                                    : window.themeMutedText
+                                                elide: Text.ElideRight
+                                            }
+                                        }
+
+                                        Loader {
+                                            id: playlistDownloadLoader
+                                            sourceComponent: downloadButtonComponent
+                                            Layout.preferredWidth: 44
+                                            Layout.preferredHeight: 44
+                                            Layout.alignment: Qt.AlignVCenter
+                                            property string trackTitle: playlistDelegate.title
+                                            property string trackArtist: playlistDelegate.artist
+                                            property string trackSource: playlistDelegate.source
+                                            property string refreshSource: playlistDelegate.refreshSource
+                                            property string downloadSource: playlistDelegate.downloadSource
+                                            property string downloadKey: playlistDelegate.downloadKey
+                                            property bool highlightedRow: playlistDelegate.highlighted
+
+                                            onLoaded: {
+                                                item.trackTitle = trackTitle
+                                                item.trackArtist = trackArtist
+                                                item.trackSource = trackSource
+                                                item.refreshSource = refreshSource
+                                                item.downloadSource = downloadSource
+                                                item.downloadKey = downloadKey
+                                            }
+
+                                            Binding {
+                                                target: playlistDownloadLoader.item
+                                                property: "highlightedRow"
+                                                value: playlistDelegate.highlighted
+                                                when: playlistDownloadLoader.item !== null
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Text {
+                                anchors.centerIn: parent
+                                width: parent.width - 24
+                                horizontalAlignment: Text.AlignHCenter
+                                wrapMode: Text.Wrap
+                                color: window.themeMutedText
+                                visible: soundcloudPlaylistView.count === 0
+                                text: soundCloudClient.loading
+                                      ? qsTr("Загрузка плейлиста...")
+                                      : qsTr("Вставьте ссылку на плейлист SoundCloud выше, чтобы загрузить треки.")
+                            }
+                        }
                     }
                 }
             }
@@ -1672,12 +1951,16 @@ function setSearchOpen(open) {
                 target: soundCloudClient
                 function onErrorOccurred(message) {
                     soundcloudErrorLabel.text = message
+                    soundcloudPlaylistErrorLabel.text = message
                 }
                 function onPlaylistReady(songs) {
                     soundcloudErrorLabel.text = ""
+                    soundcloudPlaylistErrorLabel.text = ""
                     soundcloudUrlField.text = ""
-                    // Плейлист и автозапуск уже применены в C++.
-                    settingsPage.closeSettings()
+                    if (soundcloudPlaylistUrlField.text.trim().length > 0)
+                        soundcloudPlaylistUrlField.text = ""
+                    // Переходим на второй раздел, чтобы пользователь сразу увидел плейлист.
+                    librarySectionsSwipe.currentIndex = 1
                 }
             }
 
@@ -2525,6 +2808,16 @@ function setSearchOpen(open) {
                                     color: window.themeMutedText
                                     font.pixelSize: 11
                                     wrapMode: Text.Wrap
+                                }
+
+                                Button {
+                                    Layout.fillWidth: true
+                                    visible: soundCloudClient.playlistModel.totalCount > 0
+                                    text: qsTr("Открыть плейлист во втором разделе")
+                                    onClicked: {
+                                        settingsPage.closeSettings()
+                                        librarySectionsSwipe.currentIndex = 1
+                                    }
                                 }
 
                                 Button {
