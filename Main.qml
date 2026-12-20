@@ -842,223 +842,255 @@ function setSearchOpen(open) {
                 wrapMode: Text.Wrap
             }
 
-            Button {
-                Layout.fillWidth: true
-                text: library.scanning ? qsTr("Сканирование…") : qsTr("Выбрать папку")
-                enabled: !library.scanning
-                onClicked: library.chooseFolder()
-            }
-
-            Item {
+            SwipeView {
+                id: librarySectionsSwipe
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                clip: true
+                // Свайп листает только разделы библиотеки; плеер/шапка вне SwipeView.
+                interactive: true
+                // Стартуем на главном разделе (локальная библиотека).
+                currentIndex: 0
 
-                ListView {
-                    id: songsView
-                    anchors.fill: parent
-                    clip: true
-                    boundsBehavior: Flickable.StopAtBounds
-                    // Небольшой буфер снижает пересоздание делегатов
-                    // при быстром скролле на Android.
-                    model: window.remoteSearchActive
-                           ? window.remoteSearchClient.searchResults
-                           : library.songs
-
-                    ScrollBar.vertical: ScrollBar { }
-
-                    // Состояние выдвижной панели поиска.
-                    onAtYEndChanged: {
-                        if (atYEnd && window.remoteSearchActive
-                                && window.remoteSearchClient.hasMoreResults
-                                && !window.remoteSearchClient.loadingMore
-                                && !window.remoteSearchClient.searching) {
-                            window.remoteSearchClient.loadMoreSearchResults()
-                        }
-                    }
-
-                    footer: Item {
-                        width: songsView.width
-                        height: visible
-                                ? (limitLabel.visible
-                                   ? limitLabel.implicitHeight + 16
-                                   : loadMoreButton.implicitHeight + 16)
-                                : 0
-                        visible: window.remoteSearchActive
-                                 && (window.remoteSearchClient.hasMoreResults
-                                     || window.remoteSearchClient.loadingMore
-                                     || window.remoteSearchClient.searchLimitReached)
+                Item {
+                    // Главный раздел: локальная библиотека (существующее поведение).
+                    // ListView живёт постоянно (не пересоздаётся при свайпе), что важно для Android.
+                    ColumnLayout {
+                        anchors.fill: parent
+                        spacing: 8
 
                         Button {
-                            id: loadMoreButton
-                            visible: window.remoteSearchClient.hasMoreResults
-                                     || window.remoteSearchClient.loadingMore
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            anchors.top: parent.top
-                            anchors.topMargin: 8
-                            text: window.remoteSearchClient.loadingMore
-                                  ? qsTr("Загрузка...")
-                                  : qsTr("Показать ещё")
-                            enabled: !window.remoteSearchClient.loadingMore
-                                     && !window.remoteSearchClient.searching
-                            onClicked: window.remoteSearchClient.loadMoreSearchResults()
+                            Layout.fillWidth: true
+                            text: library.scanning ? qsTr("Сканирование…") : qsTr("Выбрать папку")
+                            enabled: !library.scanning
+                            onClicked: library.chooseFolder()
                         }
 
-                        // Состояние выдвижной панели поиска.
-                        // ' -''>-? "???:'??? -'?. ? VK ??"- -''> :??.
-                        Label {
-                            id: limitLabel
-                            visible: window.remoteSearchClient.searchLimitReached
-                                     && !window.remoteSearchClient.hasMoreResults
-                                     && !window.remoteSearchClient.loadingMore
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            anchors.top: parent.top
-                            anchors.topMargin: 8
-                            width: parent.width
-                            wrapMode: Text.WordWrap
-                            horizontalAlignment: Text.AlignHCenter
-                            color: window.themeMutedText
-                            font.pixelSize: 12
-                            text: qsTr("Показаны первые %1 из %2: %3 отдаёт не больше %4 результатов на один запрос. Уточните запрос, чтобы найти остальное.")
-                                  .arg(window.remoteSearchClient.searchResults.totalCount)
-                                  .arg(window.remoteSearchClient.totalResults)
-                                  .arg(window.remoteSearchName)
-                                  .arg(window.remoteSearchClient.searchResultLimit)
+                        Item {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+
+                            ListView {
+                                id: songsView
+                                anchors.fill: parent
+                                clip: true
+                                boundsBehavior: Flickable.StopAtBounds
+                                // Небольшой буфер снижает пересоздание делегатов
+                                // при быстром скролле на Android.
+                                model: window.remoteSearchActive
+                                       ? window.remoteSearchClient.searchResults
+                                       : library.songs
+
+                                ScrollBar.vertical: ScrollBar { }
+
+                                // Состояние выдвижной панели поиска.
+                                onAtYEndChanged: {
+                                    if (atYEnd && window.remoteSearchActive
+                                            && window.remoteSearchClient.hasMoreResults
+                                            && !window.remoteSearchClient.loadingMore
+                                            && !window.remoteSearchClient.searching) {
+                                        window.remoteSearchClient.loadMoreSearchResults()
+                                    }
+                                }
+
+                                footer: Item {
+                                    width: songsView.width
+                                    height: visible
+                                            ? (limitLabel.visible
+                                               ? limitLabel.implicitHeight + 16
+                                               : loadMoreButton.implicitHeight + 16)
+                                            : 0
+                                    visible: window.remoteSearchActive
+                                             && (window.remoteSearchClient.hasMoreResults
+                                                 || window.remoteSearchClient.loadingMore
+                                                 || window.remoteSearchClient.searchLimitReached)
+
+                                    Button {
+                                        id: loadMoreButton
+                                        visible: window.remoteSearchClient.hasMoreResults
+                                                 || window.remoteSearchClient.loadingMore
+                                        anchors.horizontalCenter: parent.horizontalCenter
+                                        anchors.top: parent.top
+                                        anchors.topMargin: 8
+                                        text: window.remoteSearchClient.loadingMore
+                                              ? qsTr("Загрузка...")
+                                              : qsTr("Показать ещё")
+                                        enabled: !window.remoteSearchClient.loadingMore
+                                                 && !window.remoteSearchClient.searching
+                                        onClicked: window.remoteSearchClient.loadMoreSearchResults()
+                                    }
+
+                                    // Состояние выдвижной панели поиска.
+                                    // ' -''>-? "???:'??? -'?. ? VK ??"- -''> :??.
+                                    Label {
+                                        id: limitLabel
+                                        visible: window.remoteSearchClient.searchLimitReached
+                                                 && !window.remoteSearchClient.hasMoreResults
+                                                 && !window.remoteSearchClient.loadingMore
+                                        anchors.horizontalCenter: parent.horizontalCenter
+                                        anchors.top: parent.top
+                                        anchors.topMargin: 8
+                                        width: parent.width
+                                        wrapMode: Text.WordWrap
+                                        horizontalAlignment: Text.AlignHCenter
+                                        color: window.themeMutedText
+                                        font.pixelSize: 12
+                                        text: qsTr("Показаны первые %1 из %2: %3 отдаёт не больше %4 результатов на один запрос. Уточните запрос, чтобы найти остальное.")
+                                              .arg(window.remoteSearchClient.searchResults.totalCount)
+                                              .arg(window.remoteSearchClient.totalResults)
+                                              .arg(window.remoteSearchName)
+                                              .arg(window.remoteSearchClient.searchResultLimit)
+                                    }
+                                }
+
+                                delegate: ItemDelegate {
+                                    id: songDelegate
+                                    required property int index
+                                    required property string title
+                                    required property string artist
+                                    required property string source
+                                    required property string refreshSource
+                                    required property string downloadSource
+                                    required property string downloadKey
+
+                                    // Состояние выдвижной панели поиска.
+                                    // '<" ?"?:'>. ? "'>??::?? ??'" : -???': - id
+                                    // ?:?<???? -'' "'? -'?".
+                                    readonly property string trackKey:
+                                        downloadKey.length > 0 ? downloadKey : source
+
+                                    // Состояние выдвижной панели поиска.
+                                    readonly property bool downloading:
+                                        downloader.downloadingKeys.indexOf(trackKey) !== -1
+
+                                    // Состояние выдвижной панели поиска.
+                                    readonly property bool downloaded:
+                                        downloader.indexVersion >= 0
+                                        && downloader.isDownloaded(trackKey, title, artist)
+
+                                    width: songsView.width
+                                    highlighted: player.source === source
+                                    onClicked: {
+                                        if (window.remoteSearchActive) {
+                                            window.remoteSearchClient.playSearchResult(index)
+                                            return
+                                        }
+                                        // плейлист, даже если сейчас активен SoundCloud.
+                                        if (soundCloudClient.active || soundCloudClient.loading)
+                                            soundCloudClient.deactivate()
+                                        if (spotifyClient.active)
+                                            spotifyClient.deactivate()
+                                        if (vkClient.active)
+                                            vkClient.deactivate()
+                                        player.play(source, title, artist)
+                                    }
+
+                                    background: Rectangle {
+                                        color: songDelegate.highlighted ? window.themeAccent
+                                                                        : "transparent"
+                                    }
+
+                                    contentItem: RowLayout {
+                                        spacing: 4
+
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
+                                            spacing: 2
+
+                                            Text {
+                                                Layout.fillWidth: true
+                                                Layout.minimumWidth: 0
+                                                text: songDelegate.title
+                                                color: songDelegate.highlighted ? window.themeOnAccent
+                                                                                : window.themeText
+                                                font.bold: true
+                                                elide: Text.ElideRight
+                                            }
+                                            Text {
+                                                Layout.fillWidth: true
+                                                Layout.minimumWidth: 0
+                                                text: songDelegate.artist
+                                                color: songDelegate.highlighted ? window.themeOnAccent
+                                                                                : window.themeMutedText
+                                                elide: Text.ElideRight
+                                            }
+                                        }
+
+                                        // Состояние выдвижной панели поиска.
+                                        // "'>??::- -'?" ?'?? " >">?:?? -?: ''?
+                                        ToolButton {
+                                            visible: window.remoteSearchActive
+                                            // ??- ?'?? ''???? -'"", ???? ?'?? -?:? " ??'::
+                                            text: songDelegate.downloading ? "\u23F3"
+                                                                          : (songDelegate.downloaded ? "\u2713" : "\u2B07")
+                                            font.pixelSize: songDelegate.downloaded ? 18 : 14
+                                            opacity: songDelegate.downloaded
+                                                     && !songDelegate.downloading ? 0.45 : 1.0
+                                            enabled: !songDelegate.downloading
+                                                     && !songDelegate.downloaded
+                                            palette.buttonText: songDelegate.highlighted
+                                                                ? window.themeOnAccent
+                                                                : window.themeText
+                                            Layout.alignment: Qt.AlignVCenter
+                                            onClicked: downloader.downloadSong(
+                                                           songDelegate.title,
+                                                           songDelegate.artist,
+                                                           songDelegate.source,
+                                                           songDelegate.refreshSource,
+                                                           songDelegate.downloadSource,
+                                                           songDelegate.downloadKey)
+                                            ToolTip.visible: hovered && enabled
+                                            ToolTip.delay: 500
+                                            ToolTip.text: window.searchOpen
+                                            Accessible.name: songDelegate.downloaded
+                                                             ? qsTr("Уже скачано")
+                                                             : (songDelegate.downloading
+                                                                ? qsTr("Скачивается")
+                                                                : qsTr("Скачать трек"))
+                                        }
+                                    }
+                                }
+                            }
+
+                            Text {
+                                anchors.centerIn: parent
+                                width: parent.width - 24
+                                horizontalAlignment: Text.AlignHCenter
+                                wrapMode: Text.Wrap
+                                color: window.themeMutedText
+                                visible: songsView.count === 0
+                                text: {
+                                    if (window.remoteSearchActive) {
+                                        if (window.remoteSearchClient.searching)
+                                            return qsTr("Поиск в %1...").arg(window.remoteSearchName)
+                                        if (window.remoteSearchClient.searchError.length > 0)
+                                            return window.remoteSearchClient.searchError
+                                    }
+                                    return library.scanning
+                                           ? qsTr("Сканирование...")
+                                           : (library.songs.hasQuery ? qsTr("Ничего не найдено")
+                                                                     : (library.statusText.length > 0 ? library.statusText
+                                                                                                           : qsTr("Выберите папку с музыкой")))
+                                }
+
                         }
                     }
-
-                    delegate: ItemDelegate {
-                        id: songDelegate
-                        required property int index
-                        required property string title
-                        required property string artist
-                        required property string source
-                        required property string refreshSource
-                        required property string downloadSource
-                        required property string downloadKey
-
-                        // Состояние выдвижной панели поиска.
-                        // '<" ?"?:'>. ? "'>??::?? ??'" : -???': - id
-                        // ?:?<???? -'' "'? -'?".
-                        readonly property string trackKey:
-                            downloadKey.length > 0 ? downloadKey : source
-
-                        // Состояние выдвижной панели поиска.
-                        readonly property bool downloading:
-                            downloader.downloadingKeys.indexOf(trackKey) !== -1
-
-                        // Состояние выдвижной панели поиска.
-                        readonly property bool downloaded:
-                            downloader.indexVersion >= 0
-                            && downloader.isDownloaded(trackKey, title, artist)
-
-                        width: songsView.width
-                        highlighted: player.source === source
-                        onClicked: {
-                            if (window.remoteSearchActive) {
-                                window.remoteSearchClient.playSearchResult(index)
-                                return
-                            }
-                            // плейлист, даже если сейчас активен SoundCloud.
-                            if (soundCloudClient.active || soundCloudClient.loading)
-                                soundCloudClient.deactivate()
-                            if (spotifyClient.active)
-                                spotifyClient.deactivate()
-                            if (vkClient.active)
-                                vkClient.deactivate()
-                            player.play(source, title, artist)
-                        }
-
-                        background: Rectangle {
-                            color: songDelegate.highlighted ? window.themeAccent
-                                                            : "transparent"
-                        }
-
-                        contentItem: RowLayout {
-                            spacing: 4
-
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                Layout.minimumWidth: 0
-                                spacing: 2
-
-                                Text {
-                                    Layout.fillWidth: true
-                                    Layout.minimumWidth: 0
-                                    text: songDelegate.title
-                                    color: songDelegate.highlighted ? window.themeOnAccent
-                                                                    : window.themeText
-                                    font.bold: true
-                                    elide: Text.ElideRight
-                                }
-                                Text {
-                                    Layout.fillWidth: true
-                                    Layout.minimumWidth: 0
-                                    text: songDelegate.artist
-                                    color: songDelegate.highlighted ? window.themeOnAccent
-                                                                    : window.themeMutedText
-                                    elide: Text.ElideRight
-                                }
-                            }
-
-                            // Состояние выдвижной панели поиска.
-                            // "'>??::- -'?" ?'?? " >">?:?? -?: ''?
-                            ToolButton {
-                                visible: window.remoteSearchActive
-                                // ??- ?'?? ''???? -'"", ???? ?'?? -?:? " ??'::
-                                text: songDelegate.downloading ? "\u23F3"
-                                                              : (songDelegate.downloaded ? "\u2713" : "\u2B07")
-                                font.pixelSize: songDelegate.downloaded ? 18 : 14
-                                opacity: songDelegate.downloaded
-                                         && !songDelegate.downloading ? 0.45 : 1.0
-                                enabled: !songDelegate.downloading
-                                         && !songDelegate.downloaded
-                                palette.buttonText: songDelegate.highlighted
-                                                    ? window.themeOnAccent
-                                                    : window.themeText
-                                Layout.alignment: Qt.AlignVCenter
-                                onClicked: downloader.downloadSong(
-                                               songDelegate.title,
-                                               songDelegate.artist,
-                                               songDelegate.source,
-                                               songDelegate.refreshSource,
-                                               songDelegate.downloadSource,
-                                               songDelegate.downloadKey)
-                                ToolTip.visible: hovered && enabled
-                                ToolTip.delay: 500
-                                ToolTip.text: window.searchOpen
-                                Accessible.name: songDelegate.downloaded
-                                                 ? qsTr("Уже скачано")
-                                                 : (songDelegate.downloading
-                                                    ? qsTr("Скачивается")
-                                                    : qsTr("Скачать трек"))
-                            }
-                        }
                     }
                 }
 
-                Text {
-                    anchors.centerIn: parent
-                    width: parent.width - 24
-                    horizontalAlignment: Text.AlignHCenter
-                    wrapMode: Text.Wrap
-                    color: window.themeMutedText
-                    visible: songsView.count === 0
-                    text: {
-                        if (window.remoteSearchActive) {
-                            if (window.remoteSearchClient.searching)
-                                return qsTr("Поиск в %1...").arg(window.remoteSearchName)
-                            if (window.remoteSearchClient.searchError.length > 0)
-                                return window.remoteSearchClient.searchError
-                        }
-                        return library.scanning
-                               ? qsTr("Сканирование...")
-                               : (library.songs.hasQuery ? qsTr("Ничего не найдено")
-                                                         : (library.statusText.length > 0 ? library.statusText
-                                                                                               : qsTr("Выберите папку с музыкой")))
+                Item {
+                    // Раздел справа: пустой, под будущее наполнение.
+                    Label {
+                        anchors.centerIn: parent
+                        width: parent.width - 32
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.Wrap
+                        color: window.themeMutedText
+                        text: qsTr("Раздел пока пуст")
                     }
-
+                }
             }
-        }
             // --- Плеер (растёт вверх при открытии очереди) ---
             Rectangle {
                 id: playerContainer
