@@ -82,6 +82,12 @@ qt_add_qml_module(appSomeSic
         Main.qml
 )
 
+# AOT-компиляция Main.qml упирается в лимит секций PE-объекта MinGW.
+# Байткод компилируется в тот же qmlcache, но не создаёт огромный C++-файл.
+set_target_properties(appSomeSic PROPERTIES
+    QT_QMLCACHEGEN_ARGUMENTS "--only-bytecode"
+)
+
 if(ANDROID)
     target_sources(appSomeSic PRIVATE
         android/AndroidManifest.xml
