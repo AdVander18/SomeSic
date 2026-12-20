@@ -80,6 +80,8 @@ qt_add_qml_module(appSomeSic
     VERSION 1.0
     QML_FILES
         Main.qml
+    RESOURCES
+        appicon.png
 )
 
 # AOT-компиляция Main.qml упирается в лимит секций PE-объекта MinGW.
@@ -99,6 +101,10 @@ if(ANDROID)
     )
     set_property(TARGET appSomeSic APPEND PROPERTY QT_ANDROID_PACKAGE_SOURCE_DIR
                  ${CMAKE_CURRENT_SOURCE_DIR}/android)
+endif()
+
+if(WIN32)
+    target_sources(appSomeSic PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/appicon.rc)
 endif()
 
 # TagLib's in-tree headers are spread across its source subdirectories

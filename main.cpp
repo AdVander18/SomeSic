@@ -11,6 +11,7 @@
 #include <QPixmap>
 #include <QElapsedTimer>
 #include <QtMath>
+#include <QIcon>
 #ifndef Q_OS_ANDROID
 #include <QSplashScreen>
 #endif
@@ -85,6 +86,7 @@ int main(int argc, char *argv[])
 #else
     QApplication app(argc, argv);
 #endif
+    app.setWindowIcon(QIcon(QStringLiteral(":/qt/qml/SomeSic/appicon.png")));
 
     QCoreApplication::setApplicationName(QStringLiteral("SomeSic"));
     QCoreApplication::setOrganizationName(QStringLiteral("SomeSic"));
