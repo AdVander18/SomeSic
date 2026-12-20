@@ -246,6 +246,19 @@ Java_org_somesic_SomeSicActivity_nativeOnMediaAction(JNIEnv *env, jclass, jstrin
             player->handleMediaAction(value);
     }, Qt::QueuedConnection);
 }
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_somesic_SomeSicActivity_nativeOnMediaSeek(JNIEnv *, jclass, jlong positionMs)
+{
+    QPointer<Player> player = g_playerInstance;
+    if (!player)
+        return;
+    const qint64 pos = static_cast<qint64>(positionMs);
+    QMetaObject::invokeMethod(player.data(), [player, pos]() {
+        if (player)
+            player->seek(pos);
+    }, Qt::QueuedConnection);
+}
 #endif
 
 Player::Player(QObject *parent)
@@ -308,13 +321,19 @@ Player::Player(QObject *parent)
                         flushListeningTime();
                 }
                 emit playbackStateChanged();
+                syncSystemMediaControls(true);
+            });
+    connect(this, &Player::trackChanged, this, [this]() { syncSystemMediaControls(true); });
+    connect(&m_player, &QMediaPlayer::positionChanged, this,
+            [this](qint64) {
+                emit positionChanged();
                 syncSystemMediaControls();
             });
-    connect(this, &Player::trackChanged, this, &Player::syncSystemMediaControls);
-    connect(&m_player, &QMediaPlayer::positionChanged, this,
-            [this](qint64) { emit positionChanged(); });
     connect(&m_player, &QMediaPlayer::durationChanged, this,
-            [this](qint64) { emit durationChanged(); });
+            [this](qint64) {
+                emit durationChanged();
+                syncSystemMediaControls(true);
+            });
     connect(&m_player, &QMediaPlayer::errorOccurred, this,
             [this](QMediaPlayer::Error error, const QString &message) {
                 // Пока трек скачивается в кэш, движок уже остановлен, и его
@@ -1514,7 +1533,7 @@ void Player::handleMediaAction(const QString &action)
     }
 }
 
-void Player::syncSystemMediaControls()
+void Player::syncSystemMediaControls(bool force)
 {
 #ifdef Q_OS_ANDROID
     if (QNativeInterface::QAndroidApplication::sdkVersion() < 21)
@@ -1522,39 +1541,49 @@ void Player::syncSystemMediaControls()
 
     const bool active = !m_source.isEmpty();
     const bool playing = m_player.playbackState() == QMediaPlayer::PlayingState;
+    const qint64 position = m_player.position();
+    const qint64 duration = m_player.duration();
     const QString title = m_title.isEmpty() ? QStringLiteral("SomeSic") : m_title;
     const QString artist = m_artist;
 
+    // Position updates arrive frequently; throttle Android notification/session sync.
+    // Always sync on important state transitions (force), track changes, play/pause,
+    // duration changes, or when position jumped (seek).
+    const bool stateChanged = (playing != m_lastAndroidSyncPlaying)
+            || (m_source != m_lastAndroidSyncSource)
+            || (duration != m_lastAndroidSyncDuration);
+    const bool seeked = !stateChanged && m_lastAndroidSyncPosition >= 0
+            && qAbs(position - m_lastAndroidSyncPosition) > 2500;
+    const bool periodic = !stateChanged && !seeked
+            && (m_lastAndroidSyncPosition < 0
+                || qAbs(position - m_lastAndroidSyncPosition) >= 5000);
+    if (!force && !stateChanged && !seeked && !periodic)
+        return;
+
+    m_lastAndroidSyncPlaying = playing;
+    m_lastAndroidSyncPosition = position;
+    m_lastAndroidSyncDuration = duration;
+    m_lastAndroidSyncSource = m_source;
+
     QJniObject::callStaticMethod<void>(
             "org/somesic/SomeSicActivity",
             "setPlaybackState",
-            "(ZLjava/lang/String;Ljava/lang/String;Z)V",
+            "(ZLjava/lang/String;Ljava/lang/String;ZJJ)V",
             active,
             QJniObject::fromString(title).object<jstring>(),
             QJniObject::fromString(artist).object<jstring>(),
-            playing);
+            playing,
+            static_cast<jlong>(qMax<qint64>(0, position)),
+            static_cast<jlong>(duration > 0 ? duration : -1));
 #else
-    Q_UNUSED(this);
+    Q_UNUSED(force);
 #endif
 }
 
-void Player::syncAndroidPlaybackService()
+void Player::syncAndroidPlaybackService(bool force)
 {
-#ifdef Q_OS_ANDROID
-    // Keep service active while a track is loaded so playback can be resumed from notification.
-    const bool active = !m_source.isEmpty();
-    const bool playing = m_player.playbackState() == QMediaPlayer::PlayingState;
-    QJniObject::callStaticMethod<void>(
-            "org/somesic/SomeSicActivity",
-            "setPlaybackState",
-            "(ZLjava/lang/String;Ljava/lang/String;Z)V",
-            active,
-            QJniObject::fromString(m_title.isEmpty() ? QStringLiteral("SomeSic") : m_title).object<jstring>(),
-            QJniObject::fromString(m_artist).object<jstring>(),
-            playing);
-#else
-    Q_UNUSED(this);
-#endif
+    // Kept for compatibility with older call sites; logic is unified.
+    syncSystemMediaControls(force);
 }
 void Player::startListeningSession(const QString &source, const QString &title,
                                    const QString &artist)

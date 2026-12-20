@@ -30,20 +30,31 @@ public class PlaybackService extends Service
     private static String currentArtist = "";
     private static boolean currentPlaying = false;
     private static boolean hasTrack = false;
+    private static long currentPositionMs = 0;
+    private static long currentDurationMs = -1;
 
-    private MediaSession mediaSession;
     private NotificationManager notificationManager;
+    private MediaSession mediaSession;
 
-    public static void updateState(String title, String artist, boolean playing, boolean hasTrackNow)
+    public static void updateState(String title, String artist, boolean playing, boolean hasTrackNow,
+                                   long positionMs, long durationMs)
     {
         currentTitle = (title == null || title.isEmpty()) ? "SomeSic" : title;
         currentArtist = artist == null ? "" : artist;
         currentPlaying = playing;
         hasTrack = hasTrackNow;
+        currentPositionMs = Math.max(0, positionMs);
+        currentDurationMs = durationMs > 0 ? durationMs : -1;
 
         final PlaybackService service = instance;
         if (service != null)
             service.refreshNotification();
+    }
+
+    // Backward-compatible overload for older callers.
+    public static void updateState(String title, String artist, boolean playing, boolean hasTrackNow)
+    {
+        updateState(title, artist, playing, hasTrackNow, currentPositionMs, currentDurationMs);
     }
 
     @Override
@@ -150,6 +161,8 @@ public class PlaybackService extends Service
             public void onSkipToPrevious() { SomeSicActivity.nativeOnMediaAction("previous"); }
             @Override
             public void onStop() { SomeSicActivity.nativeOnMediaAction("stop"); }
+            @Override
+            public void onSeekTo(long pos) { SomeSicActivity.nativeOnMediaSeek(pos); }
         });
         mediaSession.setActive(true);
     }
@@ -159,23 +172,27 @@ public class PlaybackService extends Service
         if (mediaSession == null)
             return;
 
-        MediaMetadata metadata = new MediaMetadata.Builder()
+        MediaMetadata.Builder metaBuilder = new MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, currentTitle)
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, currentArtist)
-                .putLong(MediaMetadata.METADATA_KEY_DURATION, -1)
-                .build();
-        mediaSession.setMetadata(metadata);
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, currentArtist);
+        if (currentDurationMs > 0)
+            metaBuilder.putLong(MediaMetadata.METADATA_KEY_DURATION, currentDurationMs);
+        mediaSession.setMetadata(metaBuilder.build());
 
         long actions = PlaybackState.ACTION_PLAY_PAUSE
                 | PlaybackState.ACTION_PLAY
                 | PlaybackState.ACTION_PAUSE
                 | PlaybackState.ACTION_SKIP_TO_NEXT
                 | PlaybackState.ACTION_SKIP_TO_PREVIOUS
-                | PlaybackState.ACTION_STOP;
+                | PlaybackState.ACTION_STOP
+                | PlaybackState.ACTION_SEEK_TO;
+        long position = currentDurationMs > 0
+                ? Math.min(currentPositionMs, currentDurationMs)
+                : Math.max(0, currentPositionMs);
         PlaybackState state = new PlaybackState.Builder()
                 .setActions(actions)
                 .setState(currentPlaying ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
-                        PlaybackState.PLAYBACK_POSITION_UNKNOWN, currentPlaying ? 1.0f : 0.0f)
+                        position, currentPlaying ? 1.0f : 0.0f)
                 .build();
         mediaSession.setPlaybackState(state);
         mediaSession.setActive(true);

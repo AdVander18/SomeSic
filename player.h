@@ -156,8 +156,8 @@ private:
     void endListeningSession();
     void stopListeningClock();
     void maybeQualifySession();
-    void syncSystemMediaControls();
-    void syncAndroidPlaybackService();
+    void syncSystemMediaControls(bool force = false);
+    void syncAndroidPlaybackService(bool force = false);
 
     QAudioOutput m_audioOutput;
     QMediaPlayer m_player;
@@ -178,6 +178,11 @@ private:
     QString m_artist;
     QString m_source;
     QString m_errorText;
+
+    qint64 m_lastAndroidSyncPosition = -1;
+    bool m_lastAndroidSyncPlaying = false;
+    qint64 m_lastAndroidSyncDuration = -1;
+    QString m_lastAndroidSyncSource;
 
     // Загрузка HLS-потока в локальный кэш.
     QNetworkAccessManager m_network;

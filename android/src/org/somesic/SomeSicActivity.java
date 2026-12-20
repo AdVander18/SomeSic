@@ -29,6 +29,8 @@ public class SomeSicActivity extends QtActivity
 
     static native void nativeOnMediaAction(String action);
 
+    static native void nativeOnMediaSeek(long positionMs);
+
     @Override
     public void onCreate(Bundle savedInstanceState)
     {
@@ -84,10 +86,16 @@ public class SomeSicActivity extends QtActivity
 
     public static void setPlaybackActive(boolean active)
     {
-        setPlaybackState(active, lastTitle, lastArtist, lastPlaying);
+        setPlaybackState(active, lastTitle, lastArtist, lastPlaying, 0, -1);
     }
 
     public static void setPlaybackState(boolean active, String title, String artist, boolean playing)
+    {
+        setPlaybackState(active, title, artist, playing, 0, -1);
+    }
+
+    public static void setPlaybackState(boolean active, String title, String artist, boolean playing,
+                                        long positionMs, long durationMs)
     {
         final SomeSicActivity activity = instance;
         lastHasTrack = active;
@@ -99,7 +107,7 @@ public class SomeSicActivity extends QtActivity
             return;
 
         final Intent intent = new Intent(activity, PlaybackService.class);
-        PlaybackService.updateState(lastTitle, lastArtist, lastPlaying, lastHasTrack);
+        PlaybackService.updateState(lastTitle, lastArtist, lastPlaying, lastHasTrack, positionMs, durationMs);
 
         if (active) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
