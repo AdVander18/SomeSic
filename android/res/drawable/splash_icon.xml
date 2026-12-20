@@ -23,8 +23,8 @@
         android:strokeColor="@color/splash_border"
         android:strokeWidth="1"
         android:pathData="M66,24 A42,42 0 1,1 65.99,24" />
-    <!-- Note symbol. -->
+    <!-- Note symbol (centered). -->
     <path
         android:fillColor="@color/splash_accent"
-        android:pathData="M74,45 L74,76.5 C71.8,75.0 69.0,74.2 66.2,74.9 C62.0,75.9 59.3,79.6 60.2,83.2 C61.1,86.8 65.2,88.8 69.4,87.8 C72.8,87.0 75.2,84.4 75.5,81.4 L75.5,55 L86,52.5 L86,45 Z" />
+        android:pathData="M67,45 L67,76.5 C64.8,75.0 62.0,74.2 59.2,74.9 C55.0,75.9 52.3,79.6 53.2,83.2 C54.1,86.8 58.2,88.8 62.4,87.8 C65.8,87.0 68.2,84.4 68.5,81.4 L68.5,55 L79,52.5 L79,45 Z" />
 </vector>
