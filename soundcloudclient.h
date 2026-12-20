@@ -21,6 +21,8 @@ class SoundCloudClient : public QObject
     Q_PROPERTY(QString clientId READ clientId WRITE setClientId NOTIFY clientIdChanged)
     // Результаты поиска по каталогу SoundCloud (модель для списка в QML).
     Q_PROPERTY(SongModel *searchResults READ searchResults CONSTANT)
+    // Загруженный плейлист SoundCloud (для отображения во втором разделе).
+    Q_PROPERTY(SongModel *playlistModel READ playlistModel CONSTANT)
     Q_PROPERTY(bool searching READ searching NOTIFY searchingChanged)
     Q_PROPERTY(QString searchError READ searchError NOTIFY searchErrorChanged)
     // Догрузка следующей страницы выдачи SoundCloud.
@@ -41,6 +43,7 @@ public:
     bool active() const { return m_active; }
     QString clientId() const { return m_clientId; }
     SongModel *searchResults() { return &m_searchResults; }
+    SongModel *playlistModel() { return &m_playlistModel; }
     bool searching() const { return m_searching; }
     QString searchError() const { return m_searchError; }
     bool loadingMore() const { return m_searchLoadingMore; }
@@ -61,6 +64,8 @@ public:
     Q_INVOKABLE void loadMoreSearchResults();
     // Воспроизводит результат поиска по индексу в текущей модели.
     Q_INVOKABLE void playSearchResult(int index);
+    // Воспроизвести трек из загруженного плейлиста (второй раздел).
+    Q_INVOKABLE void playPlaylistTrack(int index);
 
 signals:
     void playlistReady(const QVector<Song> &songs);
@@ -134,7 +139,9 @@ private:
     // Состояние поиска по каталогу SoundCloud. Отдельная генерация,
     // чтобы очистка поиска не обрывала загрузку плейлиста и наоборот.
     SongModel m_searchResults;
+    SongModel m_playlistModel;
     QVector<Song> m_searchSongs;
+    QVector<Song> m_playlistSongs;
     QSet<QString> m_searchSources; // защита от дублей между страницами
     QString m_searchNextUrl;
     quint64 m_searchGeneration = 0;

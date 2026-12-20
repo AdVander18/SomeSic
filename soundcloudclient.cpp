@@ -261,6 +261,17 @@ void SoundCloudClient::playSearchResult(int index)
     emit searchPlaybackRequested(m_searchSongs, index);
 }
 
+
+void SoundCloudClient::playPlaylistTrack(int index)
+{
+    if (index < 0 || index >= m_playlistSongs.size())
+        return;
+
+    // Воспроизведение плейлиста со второго раздела: активируем источник
+    // и отдаём весь плейлист в плеер (для next/prev/shuffle).
+    setActive(true);
+    emit searchPlaybackRequested(m_playlistSongs, index);
+}
 void SoundCloudClient::resetState()
 {
     m_playlistTitle.clear();
@@ -302,6 +313,8 @@ void SoundCloudClient::loadPlaylist(const QString &url)
 
     // Новая загрузка отменяет предыдущую (игнорируем старые ответы по generation).
     ++m_generation;
+    m_playlistSongs.clear();
+    m_playlistModel.clear();
     resetState();
     setLoading(true);
 
@@ -1047,6 +1060,8 @@ void SoundCloudClient::finishIfReady()
     m_pendingTrackIds.clear();
 
     setActive(true);
+    m_playlistSongs = songs;
+    m_playlistModel.setSongs(songs);
     emit playlistReady(songs);
     setLoading(false);
 }
@@ -1057,6 +1072,8 @@ void SoundCloudClient::deactivate()
         return;
     // Инвалидируем незавершённые сетевые ответы.
     ++m_generation;
+    m_playlistSongs.clear();
+    m_playlistModel.clear();
     resetState();
     setLoading(false);
     setActive(false);
