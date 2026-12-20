@@ -186,6 +186,97 @@ ApplicationWindow {
         return qsTr("%1 мин").arg(totalMinutes)
     }
 
+    // Общая отрисовка иконок для круглых кнопок (поиск, источники, очередь,
+    // статистика, настройки) — тот же язык линий, что у кнопок плеера.
+    function paintRoundIcon(ctx, name, color) {
+        ctx.reset()
+        ctx.strokeStyle = color
+        ctx.fillStyle = color
+        ctx.lineWidth = 1.7
+        ctx.lineCap = "round"
+        ctx.lineJoin = "round"
+
+        switch (name) {
+        case "search":
+            ctx.beginPath()
+            ctx.arc(7.5, 7.5, 4.6, 0, Math.PI * 2)
+            ctx.stroke()
+            ctx.beginPath()
+            ctx.moveTo(11, 11)
+            ctx.lineTo(15.5, 15.5)
+            ctx.stroke()
+            break
+        case "settings":
+            ctx.beginPath()
+            for (let i = 0; i < 16; ++i) {
+                const a = i * Math.PI / 8
+                const r = (i % 2 === 0) ? 8 : 6.3
+                const x = 9 + r * Math.cos(a)
+                const y = 9 + r * Math.sin(a)
+                if (i === 0) ctx.moveTo(x, y)
+                else ctx.lineTo(x, y)
+            }
+            ctx.closePath()
+            ctx.stroke()
+            ctx.beginPath()
+            ctx.arc(9, 9, 2.6, 0, Math.PI * 2)
+            ctx.stroke()
+            break
+        case "stats":
+            ctx.beginPath()
+            ctx.moveTo(2, 16)
+            ctx.lineTo(16, 16)
+            ctx.stroke()
+            ctx.fillRect(3.5, 10.5, 3, 4)
+            ctx.fillRect(7.5, 6.5, 3, 8)
+            ctx.fillRect(11.5, 3, 3, 11.5)
+            break
+        case "queue":
+            ctx.beginPath()
+            ctx.moveTo(3, 4)
+            ctx.lineTo(16, 4)
+            ctx.moveTo(3, 8.5)
+            ctx.lineTo(16, 8.5)
+            ctx.moveTo(3, 13)
+            ctx.lineTo(10, 13)
+            ctx.stroke()
+            ctx.beginPath()
+            ctx.moveTo(11, 10.5)
+            ctx.lineTo(11, 15.5)
+            ctx.lineTo(15, 13)
+            ctx.closePath()
+            ctx.fill()
+            break
+        case "sources":
+            ctx.beginPath()
+            ctx.moveTo(2, 5)
+            ctx.lineTo(16, 5)
+            ctx.moveTo(2, 9)
+            ctx.lineTo(16, 9)
+            ctx.moveTo(2, 13)
+            ctx.lineTo(16, 13)
+            ctx.stroke()
+            ctx.beginPath()
+            ctx.arc(6, 5, 2, 0, Math.PI * 2)
+            ctx.fill()
+            ctx.beginPath()
+            ctx.arc(12, 9, 2, 0, Math.PI * 2)
+            ctx.fill()
+            ctx.beginPath()
+            ctx.arc(8, 13, 2, 0, Math.PI * 2)
+            ctx.fill()
+            break
+        case "clear":
+            ctx.beginPath()
+            ctx.moveTo(5, 5)
+            ctx.lineTo(13, 13)
+            ctx.moveTo(13, 5)
+            ctx.lineTo(5, 13)
+            ctx.stroke()
+            break
+        }
+    }
+
     // Состояние выдвижной панели поиска.
     // SoundCloud, '??  - "??>-, ':? ?'?? ??'>???'"? >">?:"< +'+>'??"".
         function applySearch() {
@@ -268,18 +359,61 @@ function setSearchOpen(open) {
                 Layout.fillWidth: true
                 spacing: 4
 
-                ToolButton {
+                Item {
                     id: searchButton
-                    text: "\uD83D\uDD0D"
-                    font.pixelSize: 18
-                    highlighted: window.searchOpen
-                    onClicked: window.setSearchOpen(!window.searchOpen)
-                    ToolTip.visible: hovered
+                    Layout.preferredWidth: 44
+                    Layout.preferredHeight: 44
+                    implicitWidth: 44
+                    implicitHeight: 44
+                    Layout.alignment: Qt.AlignVCenter
+                    Accessible.role: Accessible.Button
+                    Accessible.name: qsTr("Поиск")
+
+                    property bool selected: window.searchOpen
+                    readonly property color iconColor: selected ? window.themeAccent : window.themeText
+
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: 36; height: 36; radius: 18
+                        color: {
+                            if (searchMouse.pressed)
+                                return Qt.rgba(window.themeAccent.r, window.themeAccent.g, window.themeAccent.b, 0.22)
+                            if (searchButton.selected)
+                                return Qt.rgba(window.themeAccent.r, window.themeAccent.g, window.themeAccent.b, 0.16)
+                            if (searchMouse.containsMouse)
+                                return Qt.rgba(window.themeAccent.r, window.themeAccent.g, window.themeAccent.b, 0.10)
+                            return window.themeCard
+                        }
+                        border.color: (searchMouse.pressed || searchButton.selected)
+                                      ? window.themeAccent : window.themeBorder
+                        border.width: 1
+                        scale: searchMouse.pressed ? 0.96 : 1.0
+                        Behavior on scale { NumberAnimation { duration: 70; easing.type: Easing.OutQuad } }
+
+                        Canvas {
+                            id: searchIcon
+                            anchors.centerIn: parent
+                            width: 18; height: 18
+                            antialiasing: true
+                            onPaint: window.paintRoundIcon(getContext("2d"), "search", searchButton.iconColor)
+                            Component.onCompleted: requestPaint()
+                        }
+                    }
+
+                    MouseArea {
+                        id: searchMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        onClicked: window.setSearchOpen(!window.searchOpen)
+                    }
+
+                    ToolTip.visible: searchMouse.containsMouse
                     ToolTip.delay: 500
                     ToolTip.text: window.searchOpen
                                   ? qsTr("Закрыть поиск")
                                   : qsTr("Открыть поиск")
-                    Accessible.name: qsTr("Поиск")
+
+                    onIconColorChanged: searchIcon.requestPaint()
                 }
 
                 Label {
@@ -292,28 +426,120 @@ function setSearchOpen(open) {
                     elide: Text.ElideRight
                 }
 
-                ToolButton {
+                Item {
                     id: settingsButton
-                    text: "\u2699\uFE0F"
-                    font.pixelSize: 18
+                    Layout.preferredWidth: 44
+                    Layout.preferredHeight: 44
+                    implicitWidth: 44
+                    implicitHeight: 44
+                    Layout.alignment: Qt.AlignVCenter
+                    opacity: enabled ? 1.0 : 0.45
                     enabled: !statsPage.open && !settingsPage.open
-                    onClicked: settingsPage.showSettings()
-                    ToolTip.visible: hovered
+                    Accessible.role: Accessible.Button
+                    Accessible.name: qsTr("Настройки")
+
+                    property bool selected: settingsPage.open
+                    readonly property color iconColor: selected ? window.themeAccent : window.themeText
+
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: 36; height: 36; radius: 18
+                        color: {
+                            if (settingsMouse.pressed)
+                                return Qt.rgba(window.themeAccent.r, window.themeAccent.g, window.themeAccent.b, 0.22)
+                            if (settingsButton.selected)
+                                return Qt.rgba(window.themeAccent.r, window.themeAccent.g, window.themeAccent.b, 0.16)
+                            if (settingsMouse.containsMouse)
+                                return Qt.rgba(window.themeAccent.r, window.themeAccent.g, window.themeAccent.b, 0.10)
+                            return window.themeCard
+                        }
+                        border.color: (settingsMouse.pressed || settingsButton.selected)
+                                      ? window.themeAccent : window.themeBorder
+                        border.width: 1
+                        scale: settingsMouse.pressed ? 0.96 : 1.0
+                        Behavior on scale { NumberAnimation { duration: 70; easing.type: Easing.OutQuad } }
+
+                        Canvas {
+                            id: settingsIcon
+                            anchors.centerIn: parent
+                            width: 18; height: 18
+                            antialiasing: true
+                            onPaint: window.paintRoundIcon(getContext("2d"), "settings", settingsButton.iconColor)
+                            Component.onCompleted: requestPaint()
+                        }
+                    }
+
+                    MouseArea {
+                        id: settingsMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        enabled: settingsButton.enabled
+                        onClicked: settingsPage.showSettings()
+                    }
+
+                    ToolTip.visible: settingsMouse.containsMouse
                     ToolTip.delay: 500
                     ToolTip.text: qsTr("Настройки")
-                    Accessible.name: qsTr("Настройки")
+
+                    onIconColorChanged: settingsIcon.requestPaint()
                 }
 
-                ToolButton {
+                Item {
                     id: statsButton
-                    text: "\uD83D\uDCCA"
-                    font.pixelSize: 18
+                    Layout.preferredWidth: 44
+                    Layout.preferredHeight: 44
+                    implicitWidth: 44
+                    implicitHeight: 44
+                    Layout.alignment: Qt.AlignVCenter
+                    opacity: enabled ? 1.0 : 0.45
                     enabled: !statsPage.open && !settingsPage.open
-                    onClicked: statsPage.showStats()
-                    ToolTip.visible: hovered
+                    Accessible.role: Accessible.Button
+                    Accessible.name: qsTr("Статистика")
+
+                    property bool selected: statsPage.open
+                    readonly property color iconColor: selected ? window.themeAccent : window.themeText
+
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: 36; height: 36; radius: 18
+                        color: {
+                            if (statsMouse.pressed)
+                                return Qt.rgba(window.themeAccent.r, window.themeAccent.g, window.themeAccent.b, 0.22)
+                            if (statsButton.selected)
+                                return Qt.rgba(window.themeAccent.r, window.themeAccent.g, window.themeAccent.b, 0.16)
+                            if (statsMouse.containsMouse)
+                                return Qt.rgba(window.themeAccent.r, window.themeAccent.g, window.themeAccent.b, 0.10)
+                            return window.themeCard
+                        }
+                        border.color: (statsMouse.pressed || statsButton.selected)
+                                      ? window.themeAccent : window.themeBorder
+                        border.width: 1
+                        scale: statsMouse.pressed ? 0.96 : 1.0
+                        Behavior on scale { NumberAnimation { duration: 70; easing.type: Easing.OutQuad } }
+
+                        Canvas {
+                            id: statsIcon
+                            anchors.centerIn: parent
+                            width: 18; height: 18
+                            antialiasing: true
+                            onPaint: window.paintRoundIcon(getContext("2d"), "stats", statsButton.iconColor)
+                            Component.onCompleted: requestPaint()
+                        }
+                    }
+
+                    MouseArea {
+                        id: statsMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        enabled: statsButton.enabled
+                        onClicked: statsPage.showStats()
+                    }
+
+                    ToolTip.visible: statsMouse.containsMouse
                     ToolTip.delay: 500
                     ToolTip.text: qsTr("Статистика")
-                    Accessible.name: qsTr("Статистика")
+
+                    onIconColorChanged: statsIcon.requestPaint()
                 }
             }
 
@@ -349,15 +575,59 @@ function setSearchOpen(open) {
                         spacing: 4
 
                         // Состояние выдвижной панели поиска.
-                        ToolButton {
+                        Item {
                             id: sourceFilterButton
-                            text: "\u2261"
-                            font.pixelSize: 18
-                            highlighted: window.sourceListOpen
-                            onClicked: window.sourceListOpen = !window.sourceListOpen
-                            ToolTip.visible: hovered
+                            Layout.preferredWidth: 44
+                            Layout.preferredHeight: 44
+                            implicitWidth: 44
+                            implicitHeight: 44
+                            Layout.alignment: Qt.AlignVCenter
+                            Accessible.role: Accessible.Button
+                            Accessible.name: qsTr("Источники поиска")
+
+                            property bool selected: window.sourceListOpen
+                            readonly property color iconColor: selected ? window.themeAccent : window.themeText
+
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 36; height: 36; radius: 18
+                                color: {
+                                    if (sourcesMouse.pressed)
+                                        return Qt.rgba(window.themeAccent.r, window.themeAccent.g, window.themeAccent.b, 0.22)
+                                    if (sourceFilterButton.selected)
+                                        return Qt.rgba(window.themeAccent.r, window.themeAccent.g, window.themeAccent.b, 0.16)
+                                    if (sourcesMouse.containsMouse)
+                                        return Qt.rgba(window.themeAccent.r, window.themeAccent.g, window.themeAccent.b, 0.10)
+                                    return window.themeCard
+                                }
+                                border.color: (sourcesMouse.pressed || sourceFilterButton.selected)
+                                              ? window.themeAccent : window.themeBorder
+                                border.width: 1
+                                scale: sourcesMouse.pressed ? 0.96 : 1.0
+                                Behavior on scale { NumberAnimation { duration: 70; easing.type: Easing.OutQuad } }
+
+                                Canvas {
+                                    id: sourcesIcon
+                                    anchors.centerIn: parent
+                                    width: 18; height: 18
+                                    antialiasing: true
+                                    onPaint: window.paintRoundIcon(getContext("2d"), "sources", sourceFilterButton.iconColor)
+                                    Component.onCompleted: requestPaint()
+                                }
+                            }
+
+                            MouseArea {
+                                id: sourcesMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onClicked: window.sourceListOpen = !window.sourceListOpen
+                            }
+
+                            ToolTip.visible: sourcesMouse.containsMouse
                             ToolTip.delay: 500
                             ToolTip.text: qsTr("Источники поиска")
+
+                            onIconColorChanged: sourcesIcon.requestPaint()
                         }
 
                         TextField {
@@ -388,16 +658,61 @@ function setSearchOpen(open) {
                             }
                         }
 
-                        ToolButton {
+                        Item {
+                            id: clearSearchButton
                             visible: searchField.text.length > 0
-                            text: "\u2715"
-                            font.pixelSize: 14
-                            onClicked: {
-                                searchField.text = ""
-                                searchDebounce.stop()
-                                window.applySearch()
-                            }
+                            Layout.preferredWidth: 44
+                            Layout.preferredHeight: 44
+                            implicitWidth: 44
+                            implicitHeight: 44
+                            Layout.alignment: Qt.AlignVCenter
+                            Accessible.role: Accessible.Button
                             Accessible.name: qsTr("Очистить поиск")
+
+                            readonly property color iconColor: clearSearchMouse.containsMouse ? window.themeAccent : window.themeText
+
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 36; height: 36; radius: 18
+                                color: {
+                                    if (clearSearchMouse.pressed)
+                                        return Qt.rgba(window.themeAccent.r, window.themeAccent.g, window.themeAccent.b, 0.22)
+                                    if (clearSearchMouse.containsMouse)
+                                        return Qt.rgba(window.themeAccent.r, window.themeAccent.g, window.themeAccent.b, 0.10)
+                                    return window.themeCard
+                                }
+                                border.color: clearSearchMouse.pressed ? window.themeAccent : window.themeBorder
+                                border.width: 1
+                                scale: clearSearchMouse.pressed ? 0.96 : 1.0
+                                Behavior on scale { NumberAnimation { duration: 70; easing.type: Easing.OutQuad } }
+
+                                Canvas {
+                                    id: clearSearchIcon
+                                    anchors.centerIn: parent
+                                    width: 18; height: 18
+                                    antialiasing: true
+                                    onPaint: window.paintRoundIcon(getContext("2d"), "clear", clearSearchButton.iconColor)
+                                    Component.onCompleted: requestPaint()
+                                }
+                            }
+
+                            MouseArea {
+                                id: clearSearchMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onClicked: {
+                                    searchField.text = ""
+                                    searchDebounce.stop()
+                                    window.applySearch()
+                                    searchField.forceActiveFocus()
+                                }
+                            }
+
+                            ToolTip.visible: clearSearchMouse.containsMouse
+                            ToolTip.delay: 500
+                            ToolTip.text: qsTr("Очистить поиск")
+
+                            onIconColorChanged: clearSearchIcon.requestPaint()
                         }
                     }
 
@@ -890,14 +1205,64 @@ function setSearchOpen(open) {
                         }
 
                         // Кнопка очереди — справа в плеере.
-                        Button {
-                            text: "\u2261"
-                            highlighted: playerContainer.playlistExpanded
-                            onClicked: playerContainer.playlistExpanded =
-                                       !playerContainer.playlistExpanded
-                            ToolTip.visible: hovered
+                        Item {
+                            id: queueButton
+                            Layout.preferredWidth: 44
+                            Layout.preferredHeight: 44
+                            implicitWidth: 44
+                            implicitHeight: 44
+                            Layout.alignment: Qt.AlignVCenter
+                            Accessible.role: Accessible.Button
+                            Accessible.name: playerContainer.playlistExpanded
+                                             ? qsTr("Скрыть очередь")
+                                             : qsTr("Показать очередь")
+
+                            property bool selected: playerContainer.playlistExpanded
+                            readonly property color iconColor: selected ? window.themeAccent : window.themeText
+
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 36; height: 36; radius: 18
+                                color: {
+                                    if (queueMouse.pressed)
+                                        return Qt.rgba(window.themeAccent.r, window.themeAccent.g, window.themeAccent.b, 0.22)
+                                    if (queueButton.selected)
+                                        return Qt.rgba(window.themeAccent.r, window.themeAccent.g, window.themeAccent.b, 0.16)
+                                    if (queueMouse.containsMouse)
+                                        return Qt.rgba(window.themeAccent.r, window.themeAccent.g, window.themeAccent.b, 0.10)
+                                    return window.themeCard
+                                }
+                                border.color: (queueMouse.pressed || queueButton.selected)
+                                              ? window.themeAccent : window.themeBorder
+                                border.width: 1
+                                scale: queueMouse.pressed ? 0.96 : 1.0
+                                Behavior on scale { NumberAnimation { duration: 70; easing.type: Easing.OutQuad } }
+
+                                Canvas {
+                                    id: queueIcon
+                                    anchors.centerIn: parent
+                                    width: 18; height: 18
+                                    antialiasing: true
+                                    onPaint: window.paintRoundIcon(getContext("2d"), "queue", queueButton.iconColor)
+                                    Component.onCompleted: requestPaint()
+                                }
+                            }
+
+                            MouseArea {
+                                id: queueMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onClicked: playerContainer.playlistExpanded =
+                                           !playerContainer.playlistExpanded
+                            }
+
+                            ToolTip.visible: queueMouse.containsMouse
                             ToolTip.delay: 500
-                            ToolTip.text: playerContainer.playlistExpanded ? qsTr("Скрыть очередь") : qsTr("Показать очередь")
+                            ToolTip.text: playerContainer.playlistExpanded
+                                          ? qsTr("Скрыть очередь")
+                                          : qsTr("Показать очередь")
+
+                            onIconColorChanged: queueIcon.requestPaint()
                         }
                     }
 
@@ -942,43 +1307,254 @@ function setSearchOpen(open) {
                         Layout.fillWidth: true
                         spacing: 8
 
-                        Button {
+                        // Custom round transport buttons (lightweight, no shaders/effects/continuous animations)
+                        Item {
+                            id: prevBtn
                             Layout.fillWidth: true
-                            text: "|<"
+                            Layout.preferredHeight: 56
+                            Layout.alignment: Qt.AlignVCenter
+                            implicitWidth: 56
+                            implicitHeight: 56
+                            opacity: enabled ? 1.0 : 0.45
                             enabled: player.hasTrack
-                            onClicked: player.playPrevious()
+                            Accessible.role: Accessible.Button
                             Accessible.name: qsTr("Предыдущий трек")
+
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 48; height: 48; radius: 24
+                                color: prevMouse.pressed ? Qt.rgba(window.themeAccent.r, window.themeAccent.g, window.themeAccent.b, 0.22)
+                                                         : (prevMouse.containsMouse ? Qt.rgba(window.themeAccent.r, window.themeAccent.g, window.themeAccent.b, 0.10)
+                                                                                    : window.themeCard)
+                                border.color: prevMouse.pressed ? window.themeAccent : window.themeBorder
+                                border.width: 1
+                                scale: prevMouse.pressed ? 0.96 : 1.0
+                                Behavior on scale { NumberAnimation { duration: 70; easing.type: Easing.OutQuad } }
+
+                                Canvas {
+                                    id: prevIcon
+                                    anchors.centerIn: parent
+                                    width: 18; height: 18
+                                    antialiasing: true
+                                    onPaint: {
+                                        var ctx = getContext("2d")
+                                        ctx.reset()
+                                        ctx.fillStyle = window.themeText
+                                        ctx.fillRect(1, 2, 2, 14)
+                                        ctx.beginPath(); ctx.moveTo(10, 2); ctx.lineTo(3, 9); ctx.lineTo(10, 16); ctx.closePath(); ctx.fill()
+                                        ctx.beginPath(); ctx.moveTo(17, 2); ctx.lineTo(10, 9); ctx.lineTo(17, 16); ctx.closePath(); ctx.fill()
+                                    }
+                                    Component.onCompleted: requestPaint()
+                                }
+                            }
+
+                            MouseArea {
+                                id: prevMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                enabled: prevBtn.enabled
+                                onClicked: player.playPrevious()
+                            }
+
+                            Connections { target: window; function onThemeTextChanged() { prevIcon.requestPaint() } }
                         }
 
-                        Button {
+                        Item {
+                            id: playPauseBtn
                             Layout.fillWidth: true
-                            text: player.playing ? "||" : ">"
-                            font.pixelSize: 18
-                            onClicked: player.togglePlayPause()
-                            Accessible.name: player.playing ? qsTr("Пауза")
-                                                            : qsTr("Воспроизвести")
+                            Layout.preferredHeight: 64
+                            Layout.alignment: Qt.AlignVCenter
+                            implicitWidth: 64
+                            implicitHeight: 64
+                            Accessible.role: Accessible.Button
+                            Accessible.name: player.playing ? qsTr("Пауза") : qsTr("Воспроизвести")
+
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 58; height: 58; radius: 29
+                                color: playMouse.pressed ? Qt.darker(window.themeAccent, 1.15) : window.themeAccent
+                                border.color: Qt.darker(window.themeAccent, 1.1)
+                                border.width: 1
+                                scale: playMouse.pressed ? 0.96 : 1.0
+                                Behavior on scale { NumberAnimation { duration: 70; easing.type: Easing.OutQuad } }
+
+                                Canvas {
+                                    id: playPauseIcon
+                                    anchors.centerIn: parent
+                                    anchors.horizontalCenterOffset: player.playing ? 0 : 1
+                                    width: 20; height: 20
+                                    antialiasing: true
+                                    onPaint: {
+                                        var ctx = getContext("2d")
+                                        ctx.reset()
+                                        ctx.fillStyle = window.themeOnAccent
+                                        if (player.playing) {
+                                            ctx.fillRect(3, 2, 4, 16)
+                                            ctx.fillRect(13, 2, 4, 16)
+                                        } else {
+                                            ctx.beginPath()
+                                            ctx.moveTo(4, 2); ctx.lineTo(18, 10); ctx.lineTo(4, 18)
+                                            ctx.closePath()
+                                            ctx.fill()
+                                        }
+                                    }
+                                    Component.onCompleted: requestPaint()
+                                }
+                            }
+
+                            MouseArea {
+                                id: playMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onClicked: player.togglePlayPause()
+                            }
+
+                            Connections { target: player; function onPlayingChanged() { playPauseIcon.requestPaint() } }
+                            Connections { target: window; function onThemeOnAccentChanged() { playPauseIcon.requestPaint() } }
                         }
 
-                        Button {
+                        Item {
+                            id: nextBtn
                             Layout.fillWidth: true
-                            text: ">|"
+                            Layout.preferredHeight: 56
+                            Layout.alignment: Qt.AlignVCenter
+                            implicitWidth: 56
+                            implicitHeight: 56
+                            opacity: enabled ? 1.0 : 0.45
                             enabled: player.hasTrack
-                            onClicked: player.playNext()
+                            Accessible.role: Accessible.Button
                             Accessible.name: qsTr("Следующий трек")
-                        }
 
-                        Button {
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 48; height: 48; radius: 24
+                                color: nextMouse.pressed ? Qt.rgba(window.themeAccent.r, window.themeAccent.g, window.themeAccent.b, 0.22)
+                                                         : (nextMouse.containsMouse ? Qt.rgba(window.themeAccent.r, window.themeAccent.g, window.themeAccent.b, 0.10)
+                                                                                    : window.themeCard)
+                                border.color: nextMouse.pressed ? window.themeAccent : window.themeBorder
+                                border.width: 1
+                                scale: nextMouse.pressed ? 0.96 : 1.0
+                                Behavior on scale { NumberAnimation { duration: 70; easing.type: Easing.OutQuad } }
+
+                                Canvas {
+                                    id: nextIcon
+                                    anchors.centerIn: parent
+                                    width: 18; height: 18
+                                    antialiasing: true
+                                    onPaint: {
+                                        var ctx = getContext("2d")
+                                        ctx.reset()
+                                        ctx.fillStyle = window.themeText
+                                        ctx.beginPath(); ctx.moveTo(1, 2); ctx.lineTo(8, 9); ctx.lineTo(1, 16); ctx.closePath(); ctx.fill()
+                                        ctx.beginPath(); ctx.moveTo(8, 2); ctx.lineTo(15, 9); ctx.lineTo(8, 16); ctx.closePath(); ctx.fill()
+                                        ctx.fillRect(15, 2, 2, 14)
+                                    }
+                                    Component.onCompleted: requestPaint()
+                                }
+                            }
+
+                            MouseArea {
+                                id: nextMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                enabled: nextBtn.enabled
+                                onClicked: player.playNext()
+                            }
+
+                            Connections { target: window; function onThemeTextChanged() { nextIcon.requestPaint() } }
+                        }
+                        Item {
+                            id: shuffleBtn
                             Layout.fillWidth: true
-                            text: "<>"
+                            Layout.preferredHeight: 56
+                            Layout.alignment: Qt.AlignVCenter
+                            implicitWidth: 56
+                            implicitHeight: 56
+                            opacity: enabled ? 1.0 : 0.45
                             enabled: player.hasTrack
-                            highlighted: player.shuffleEnabled
-                            onClicked: player.toggleShuffle()
-                            ToolTip.visible: hovered
+                            Accessible.role: Accessible.Button
+                            Accessible.name: qsTr("Случайный порядок")
+
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 48; height: 48; radius: 24
+                                color: {
+                                    if (shuffleMouse.pressed)
+                                        return Qt.rgba(window.themeAccent.r, window.themeAccent.g, window.themeAccent.b, 0.22)
+                                    if (player.shuffleEnabled)
+                                        return Qt.rgba(window.themeAccent.r, window.themeAccent.g, window.themeAccent.b, 0.16)
+                                    if (shuffleMouse.containsMouse)
+                                        return Qt.rgba(window.themeAccent.r, window.themeAccent.g, window.themeAccent.b, 0.10)
+                                    return window.themeCard
+                                }
+                                border.color: (shuffleMouse.pressed || player.shuffleEnabled) ? window.themeAccent : window.themeBorder
+                                border.width: 1
+                                scale: shuffleMouse.pressed ? 0.96 : 1.0
+                                Behavior on scale { NumberAnimation { duration: 70; easing.type: Easing.OutQuad } }
+
+                                Canvas {
+                                    id: shuffleIcon
+                                    anchors.centerIn: parent
+                                    width: 18; height: 18
+                                    antialiasing: true
+                                    onPaint: {
+                                        var ctx = getContext("2d")
+                                        ctx.reset()
+                                        ctx.strokeStyle = player.shuffleEnabled ? window.themeAccent : window.themeText
+                                        ctx.fillStyle = ctx.strokeStyle
+                                        ctx.lineWidth = 1.8
+                                        ctx.lineCap = "round"
+                                        ctx.lineJoin = "round"
+                                        // top path: left to right with cross
+                                        ctx.beginPath()
+                                        ctx.moveTo(2, 5)
+                                        ctx.lineTo(5, 5)
+                                        ctx.lineTo(13, 13)
+                                        ctx.lineTo(16, 13)
+                                        ctx.stroke()
+                                        // bottom path
+                                        ctx.beginPath()
+                                        ctx.moveTo(2, 13)
+                                        ctx.lineTo(5, 13)
+                                        ctx.lineTo(13, 5)
+                                        ctx.lineTo(16, 5)
+                                        ctx.stroke()
+                                        // top arrow head
+                                        ctx.beginPath()
+                                        ctx.moveTo(13, 3)
+                                        ctx.lineTo(16, 5)
+                                        ctx.lineTo(13, 7)
+                                        ctx.closePath()
+                                        ctx.fill()
+                                        // bottom arrow head
+                                        ctx.beginPath()
+                                        ctx.moveTo(13, 11)
+                                        ctx.lineTo(16, 13)
+                                        ctx.lineTo(13, 15)
+                                        ctx.closePath()
+                                        ctx.fill()
+                                    }
+                                    Component.onCompleted: requestPaint()
+                                }
+                            }
+
+                            MouseArea {
+                                id: shuffleMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                enabled: shuffleBtn.enabled
+                                onClicked: player.toggleShuffle()
+                            }
+
+                            ToolTip.visible: shuffleMouse.containsMouse
                             ToolTip.delay: 800
                             ToolTip.text: player.shuffleEnabled
-                                          ? qsTr("Включить перемешивание")
-                                          : qsTr("Перемешать очередь")
-                            Accessible.name: qsTr("Случайный порядок")
+                                          ? qsTr("Выключить перемешивание")
+                                          : qsTr("Перемешать плейлист")
+
+                            Connections { target: window; function onThemeTextChanged() { shuffleIcon.requestPaint() } }
+                            Connections { target: window; function onThemeAccentChanged() { shuffleIcon.requestPaint() } }
+                            Connections { target: player; function onShuffleEnabledChanged() { shuffleIcon.requestPaint() } }
                         }
                     }
                 }
