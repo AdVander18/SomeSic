@@ -1292,6 +1292,13 @@ function setSearchOpen(open) {
                                     highlighted: player.source === source
                                     onClicked: soundCloudClient.playPlaylistTrack(index)
 
+                                    // Как и в локальной библиотеке: свой фон вместо
+                                    // стандартного background ItemDelegate (белая рамка).
+                                    background: Rectangle {
+                                        color: playlistDelegate.highlighted ? window.themeAccent
+                                                                            : "transparent"
+                                    }
+
                                     contentItem: RowLayout {
                                         spacing: 4
 
@@ -1956,7 +1963,6 @@ function setSearchOpen(open) {
                 function onPlaylistReady(songs) {
                     soundcloudErrorLabel.text = ""
                     soundcloudPlaylistErrorLabel.text = ""
-                    soundcloudUrlField.text = ""
                     if (soundcloudPlaylistUrlField.text.trim().length > 0)
                         soundcloudPlaylistUrlField.text = ""
                     // Переходим на второй раздел, чтобы пользователь сразу увидел плейлист.
@@ -2603,54 +2609,6 @@ function setSearchOpen(open) {
                         width: settingsFlickable.width
                         spacing: 10
 
-                        Rectangle {
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: shuffleSettingsLayout.implicitHeight + 24
-                            radius: 8
-                            color: window.themeCard
-                            border.color: window.themeBorder
-                            border.width: 1
-
-                            ColumnLayout {
-                                id: shuffleSettingsLayout
-                                anchors.fill: parent
-                                anchors.margins: 12
-                                spacing: 8
-
-                                Label {
-                                    text: qsTr("Воспроизведение")
-                                    font.bold: true
-                                }
-
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 12
-
-                                    ColumnLayout {
-                                        Layout.fillWidth: true
-                                        Layout.minimumWidth: 0
-                                        spacing: 0
-
-                                        Label {
-                                            text: qsTr("Случайный порядок")
-                                        }
-                                        Label {
-                                            Layout.fillWidth: true
-                                            text: qsTr("—")
-                                            color: window.themeMutedText
-                                            font.pixelSize: 12
-                                            wrapMode: Text.Wrap
-                                        }
-                                    }
-
-                                    Switch {
-                                        checked: player.shuffleEnabled
-                                        onToggled: player.shuffleEnabled = checked
-                                        Accessible.name: qsTr("Случайный порядок")
-                                    }
-                                }
-                            }
-                        }
 
                         Rectangle {
                             Layout.fillWidth: true
@@ -2744,31 +2702,6 @@ function setSearchOpen(open) {
                                     font.bold: true
                                 }
 
-                                TextField {
-                                    id: soundcloudUrlField
-                                    Layout.fillWidth: true
-                                    placeholderText: qsTr("Ссылка или ID плейлиста SoundCloud")
-                                    selectByMouse: true
-                                    inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoPredictiveText
-                                }
-
-                                Button {
-                                    Layout.fillWidth: true
-                                    text: soundCloudClient.loading ? qsTr("Загрузка...")
-                                                                   : qsTr("Загрузить плейлист")
-                                    enabled: !soundCloudClient.loading
-                                             && soundcloudUrlField.text.trim().length > 0
-                                    onClicked: soundCloudClient.loadPlaylist(soundcloudUrlField.text.trim())
-                                }
-
-                                Label {
-                                    Layout.fillWidth: true
-                                    text: qsTr("Вставьте ссылку вида https://soundcloud.com/.../sets/... или ID плейлиста.")
-
-                                    color: window.themeMutedText
-                                    font.pixelSize: 12
-                                    wrapMode: Text.Wrap
-                                }
 
                                 Label {
                                     Layout.fillWidth: true
@@ -2810,15 +2743,6 @@ function setSearchOpen(open) {
                                     wrapMode: Text.Wrap
                                 }
 
-                                Button {
-                                    Layout.fillWidth: true
-                                    visible: soundCloudClient.playlistModel.totalCount > 0
-                                    text: qsTr("Открыть плейлист во втором разделе")
-                                    onClicked: {
-                                        settingsPage.closeSettings()
-                                        librarySectionsSwipe.currentIndex = 1
-                                    }
-                                }
 
                                 Button {
                                     Layout.fillWidth: true
