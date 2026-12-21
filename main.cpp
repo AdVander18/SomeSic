@@ -216,6 +216,12 @@ int main(int argc, char *argv[])
                          player.play(song.source, song.title, song.artist);
                      });
 
+    // Возврат к локальной библиотеке должен вернуть и локальную очередь,
+    // когда ни один сетевой источник больше не активен.
+    // Флаг предотвращает лишний сброс очереди при старте пользовательского плейлиста
+    // (деактивация внешних клиентов эмитит activeChanged).
+    bool restoringLocalPlaylistGuard = false;
+
     QObject::connect(&playlistManager, &PlaylistManager::playbackRequested,
                      &player,
                      [&player, &soundCloudClient, &spotifyClient, &vkClient, &restoringLocalPlaylistGuard](const QVector<Song> &songs,
@@ -242,10 +248,6 @@ int main(int argc, char *argv[])
                          if (vkClient.active())
                              vkClient.refreshTrackUrl(source);
                      });
-
-    // Возврат к локальной библиотеке должен вернуть и локальную очередь,
-    // когда ни один сетевой источник больше не активен.
-    bool restoringLocalPlaylistGuard = false;
     const auto restoreLocalPlaylistIfIdle = [&library, &player, &soundCloudClient,
                                              &vkClient, &restoringLocalPlaylistGuard]() {
         if (restoringLocalPlaylistGuard)
