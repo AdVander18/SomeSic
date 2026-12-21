@@ -61,6 +61,8 @@ qt_add_executable(appSomeSic
     listeningstats.h
     musiclibrary.cpp
     musiclibrary.h
+    playlistmanager.cpp
+    playlistmanager.h
     songmodel.cpp
     songmodel.h
     player.cpp

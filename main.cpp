@@ -27,6 +27,7 @@
 #include "downloadmanager.h"
 #include "listeningstats.h"
 #include "musiclibrary.h"
+#include "playlistmanager.h"
 #include "player.h"
 #include "soundcloudclient.h"
 #include "spotifyclient.h"
@@ -157,6 +158,7 @@ int main(int argc, char *argv[])
     pumpSplash();
 #endif
     MusicLibrary library;
+    PlaylistManager playlistManager;
     Player player;
     player.setListeningStats(&listeningStats);
 
@@ -214,6 +216,23 @@ int main(int argc, char *argv[])
                          player.play(song.source, song.title, song.artist);
                      });
 
+    QObject::connect(&playlistManager, &PlaylistManager::playbackRequested,
+                     &player,
+                     [&player, &soundCloudClient, &spotifyClient, &vkClient, &restoringLocalPlaylistGuard](const QVector<Song> &songs,
+                                                                             int index) {
+                         if (songs.isEmpty() || index < 0 || index >= songs.size())
+                             return;
+                         const Song song = songs.at(index);
+                         restoringLocalPlaylistGuard = true;
+                         soundCloudClient.deactivate();
+                         spotifyClient.deactivate();
+                         vkClient.deactivate();
+                         restoringLocalPlaylistGuard = false;
+                         player.stop();
+                         player.setPlaylist(songs);
+                         player.play(song.source, song.title, song.artist);
+                     });
+
     // VK подписывает прямые ссылки на треки, и срок подписи ограничен.
     // Если плеер не смог открыть сохранённый адрес, VkClient запрашивает
     // свежий по id трека и повторно запускает его тем же сигналом
@@ -226,8 +245,11 @@ int main(int argc, char *argv[])
 
     // Возврат к локальной библиотеке должен вернуть и локальную очередь,
     // когда ни один сетевой источник больше не активен.
+    bool restoringLocalPlaylistGuard = false;
     const auto restoreLocalPlaylistIfIdle = [&library, &player, &soundCloudClient,
-                                             &vkClient]() {
+                                             &vkClient, &restoringLocalPlaylistGuard]() {
+        if (restoringLocalPlaylistGuard)
+            return;
         if (soundCloudClient.active() || vkClient.active())
             return;
         player.stop();
@@ -251,6 +273,7 @@ int main(int argc, char *argv[])
     pumpSplash();
 #endif
     engine.rootContext()->setContextProperty(QStringLiteral("library"), &library);
+    engine.rootContext()->setContextProperty(QStringLiteral("playlists"), &playlistManager);
     engine.rootContext()->setContextProperty(QStringLiteral("player"), &player);
     engine.rootContext()->setContextProperty(QStringLiteral("listeningStats"),
                                              &listeningStats);

@@ -1,4 +1,4 @@
-import QtQuick
+﻿import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
@@ -1223,6 +1223,35 @@ function setSearchOpen(open) {
                                             }
                                         }
                                     }
+                                        Button {
+                                            text: qsTr("+")
+                                            flat: true
+                                            Layout.preferredWidth: 40
+                                            Layout.preferredHeight: 40
+                                            Layout.alignment: Qt.AlignVCenter
+                                            visible: !window.remoteSearchActive
+                                            onClicked: addToPlaylistMenu.openForTrack(title, artist, source, "", "", "")
+                                            ToolTip.visible: hovered
+                                            ToolTip.text: qsTr("Добавить в плейлист")
+                                        }
+
+                                        Button {
+                                            text: qsTr("+")
+                                            flat: true
+                                            Layout.preferredWidth: 40
+                                            Layout.preferredHeight: 40
+                                            Layout.alignment: Qt.AlignVCenter
+                                            visible: window.remoteSearchActive
+                                            onClicked: addToPlaylistMenu.openForTrack(
+                                                           songDelegate.title,
+                                                           songDelegate.artist,
+                                                           songDelegate.source,
+                                                           songDelegate.refreshSource,
+                                                           songDelegate.downloadSource,
+                                                           songDelegate.downloadKey)
+                                            ToolTip.visible: hovered
+                                            ToolTip.text: qsTr("Добавить в плейлист")
+                                        }
                                 }
                             }
 
@@ -1406,6 +1435,22 @@ function setSearchOpen(open) {
                                                 when: playlistDownloadLoader.item !== null
                                             }
                                         }
+                                        Button {
+                                            text: qsTr("+")
+                                            flat: true
+                                            Layout.preferredWidth: 40
+                                            Layout.preferredHeight: 40
+                                            Layout.alignment: Qt.AlignVCenter
+                                            onClicked: addToPlaylistMenu.openForTrack(
+                                                           playlistDelegate.title,
+                                                           playlistDelegate.artist,
+                                                           playlistDelegate.source,
+                                                           playlistDelegate.refreshSource,
+                                                           playlistDelegate.downloadSource,
+                                                           playlistDelegate.downloadKey)
+                                            ToolTip.visible: hovered
+                                            ToolTip.text: qsTr("Добавить в плейлист")
+                                        }
                                     }
                                 }
                             }
@@ -1426,38 +1471,503 @@ function setSearchOpen(open) {
                 }
             
                 Item {
-                    // Третий раздел: Плейлисты (пока пустой).
-                    id: libraryPlaylistsPlaceholder
-                    ColumnLayout {
+                Item {
+                    id: playlistsPage
+                    property string selectedPlaylistId: ""
+
+                    StackLayout {
                         anchors.fill: parent
                         anchors.margins: 12
-                        spacing: 12
+                        currentIndex: playlistsPage.selectedPlaylistId === "" ? 0 : 1
 
-                        Label {
-                            Layout.fillWidth: true
-                            text: qsTr("Плейлисты")
-                            font.pixelSize: 16
-                            font.bold: true
-                            color: window.themeText
+                        // Список плейлистов
+                        ColumnLayout {
+                            spacing: 10
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Плейлисты")
+                                    font.pixelSize: 16
+                                    font.bold: true
+                                    color: window.themeText
+                                }
+
+                                Button {
+                                    text: qsTr("Создать")
+                                    onClicked: createPlaylistDialog.open()
+                                }
+                            }
+
+                            ListView {
+                                id: playlistsView
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                clip: true
+                                spacing: 6
+                                boundsBehavior: Flickable.StopAtBounds
+                                model: playlists ? playlists.model : null
+                                ScrollBar.vertical: ScrollBar { }
+
+                                delegate: ItemDelegate {
+                                    id: playlistCard
+                                    required property int index
+                                    required property string playlistId
+                                    required property string name
+                                    required property int trackCount
+                                    required property string preview
+
+                                    width: playlistsView.width
+                                    padding: 10
+
+                                    onClicked: {
+                                        playlists.openPlaylist(playlistId)
+                                        playlistsPage.selectedPlaylistId = playlistId
+                                    }
+
+                                    background: Rectangle {
+                                        radius: 8
+                                        color: playlistCard.down
+                                               ? Qt.rgba(window.themeAccent.r, window.themeAccent.g, window.themeAccent.b, 0.14)
+                                               : (playlistCard.hovered ? window.themeSurface : window.themeCard)
+                                        border.color: window.themeBorder
+                                        border.width: 1
+                                    }
+
+                                    contentItem: RowLayout {
+                                        spacing: 10
+
+                                        Rectangle {
+                                            Layout.preferredWidth: 40
+                                            Layout.preferredHeight: 40
+                                            radius: 8
+                                            color: Qt.rgba(window.themeAccent.r, window.themeAccent.g, window.themeAccent.b, 0.16)
+                                            border.color: window.themeBorder
+                                            border.width: 1
+
+                                            Label {
+                                                anchors.centerIn: parent
+                                                text: "♪"
+                                                color: window.themeAccent
+                                                font.pixelSize: 16
+                                                font.bold: true
+                                            }
+                                        }
+
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
+                                            spacing: 2
+
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: name
+                                                color: window.themeText
+                                                font.bold: true
+                                                elide: Text.ElideRight
+                                            }
+
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: trackCount > 0
+                                                      ? qsTr("%1 трек(ов)").arg(trackCount) + (preview.length > 0 ? " · " + preview : "")
+                                                      : qsTr("Пустой плейлист")
+                                                color: window.themeMutedText
+                                                font.pixelSize: 12
+                                                elide: Text.ElideRight
+                                            }
+                                        }
+
+                                        Button {
+                                            text: qsTr("▶")
+                                            flat: true
+                                            enabled: trackCount > 0
+                                            onClicked: playlists.play(playlistId, 0)
+                                            ToolTip.visible: hovered
+                                            ToolTip.text: qsTr("Играть")
+                                        }
+
+                                        Button {
+                                            text: qsTr("⋯")
+                                            flat: true
+                                            onClicked: playlistMenu.openFor(playlistId, name)
+                                            ToolTip.visible: hovered
+                                            ToolTip.text: qsTr("Действия")
+                                        }
+                                    }
+                                }
+
+                                Label {
+                                    anchors.centerIn: parent
+                                    width: parent.width - 24
+                                    visible: playlistsView.count === 0
+                                    horizontalAlignment: Text.AlignHCenter
+                                    wrapMode: Text.Wrap
+                                    color: window.themeMutedText
+                                    text: qsTr("Пока нет плейлистов.\nНажмите «Создать» или добавьте трек из библиотеки.")
+                                }
+                            }
                         }
 
-                        Item { Layout.fillWidth: true; Layout.fillHeight: true }
+                        // Детали плейлиста
+                        ColumnLayout {
+                            spacing: 10
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+
+                                Button {
+                                    text: qsTr("← Назад")
+                                    flat: true
+                                    onClicked: {
+                                        playlists.closePlaylist()
+                                        playlistsPage.selectedPlaylistId = ""
+                                    }
+                                }
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: playlists.currentPlaylistName
+                                    font.pixelSize: 16
+                                    font.bold: true
+                                    color: window.themeText
+                                    elide: Text.ElideRight
+                                }
+
+                                Label {
+                                    text: qsTr("%1 трек(ов)").arg(playlists.currentTrackCount)
+                                    color: window.themeMutedText
+                                    font.pixelSize: 12
+                                }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+
+                                Button {
+                                    text: qsTr("Играть всё")
+                                    enabled: playlists.currentTrackCount > 0
+                                    onClicked: playlists.playCurrent(0)
+                                }
+
+                                Button {
+                                    text: qsTr("Удалить плейлист")
+                                    flat: true
+                                    onClicked: deletePlaylistDialog.openFor(playlists.currentPlaylistId, playlists.currentPlaylistName)
+                                }
+
+                                Item { Layout.fillWidth: true }
+                            }
+
+                            ListView {
+                                id: playlistTracksView
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                clip: true
+                                spacing: 2
+                                boundsBehavior: Flickable.StopAtBounds
+                                model: playlists.tracks
+                                ScrollBar.vertical: ScrollBar { }
+
+                                delegate: ItemDelegate {
+                                    id: plTrackDelegate
+                                    required property int index
+                                    required property string title
+                                    required property string artist
+                                    required property string source
+                                    required property string refreshSource
+                                    required property string downloadSource
+                                    required property string downloadKey
+
+                                    width: playlistTracksView.width
+                                    highlighted: player.source === source
+
+                                    onClicked: playlists.playCurrent(index)
+
+                                    background: Rectangle {
+                                        color: plTrackDelegate.highlighted ? window.themeAccent : "transparent"
+                                        radius: 4
+                                    }
+
+                                    contentItem: RowLayout {
+                                        spacing: 8
+
+                                        Label {
+                                            Layout.preferredWidth: 28
+                                            text: String(index + 1)
+                                            color: plTrackDelegate.highlighted ? window.themeOnAccent : window.themeMutedText
+                                            horizontalAlignment: Text.AlignRight
+                                            font.pixelSize: 12
+                                        }
+
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
+                                            spacing: 1
+
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: title
+                                                color: plTrackDelegate.highlighted ? window.themeOnAccent : window.themeText
+                                                font.bold: true
+                                                elide: Text.ElideRight
+                                            }
+
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: artist
+                                                color: plTrackDelegate.highlighted ? window.themeOnAccent : window.themeMutedText
+                                                font.pixelSize: 12
+                                                elide: Text.ElideRight
+                                            }
+                                        }
+
+                                        Button {
+                                            text: qsTr("✕")
+                                            flat: true
+                                            onClicked: playlists.removeTrack(playlists.currentPlaylistId, index)
+                                            ToolTip.visible: hovered
+                                            ToolTip.text: qsTr("Убрать из плейлиста")
+                                        }
+                                    }
+                                }
+
+                                Label {
+                                    anchors.centerIn: parent
+                                    width: parent.width - 24
+                                    visible: playlistTracksView.count === 0
+                                    horizontalAlignment: Text.AlignHCenter
+                                    wrapMode: Text.Wrap
+                                    color: window.themeMutedText
+                                    text: qsTr("В плейлисте пока нет треков.\nДобавьте их из библиотеки или поиска.")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                    // --- Диалоги/меню плейлистов ---
+                    Dialog {
+                        id: createPlaylistDialog
+                        title: qsTr("Новый плейлист")
+                        modal: true
+                        standardButtons: Dialog.Ok | Dialog.Cancel
+                        anchors.centerIn: Overlay.overlay
+                        width: Math.min(420, window.width - 40)
+
+                        property string pendingTrackSource: ""
+                        property string pendingTrackTitle: ""
+                        property string pendingTrackArtist: ""
+                        property string pendingTrackRefresh: ""
+                        property string pendingTrackDownload: ""
+                        property string pendingTrackKey: ""
+
+                        function openFresh() {
+                            pendingTrackSource = ""
+                            pendingTrackTitle = ""
+                            pendingTrackArtist = ""
+                            pendingTrackRefresh = ""
+                            pendingTrackDownload = ""
+                            pendingTrackKey = ""
+                            newPlaylistNameField.text = ""
+                            open()
+                            newPlaylistNameField.forceActiveFocus()
+                        }
+
+                        function openForTrack(title, artist, source, refreshSource, downloadSource, downloadKey) {
+                            pendingTrackTitle = title || ""
+                            pendingTrackArtist = artist || ""
+                            pendingTrackSource = source || ""
+                            pendingTrackRefresh = refreshSource || ""
+                            pendingTrackDownload = downloadSource || ""
+                            pendingTrackKey = downloadKey || ""
+                            newPlaylistNameField.text = ""
+                            open()
+                            newPlaylistNameField.forceActiveFocus()
+                        }
+
+                        onAccepted: {
+                            const id = playlists.createPlaylist(newPlaylistNameField.text)
+                            if (pendingTrackSource.length > 0 || pendingTrackTitle.length > 0) {
+                                playlists.addTrack(id, pendingTrackTitle, pendingTrackArtist,
+                                                   pendingTrackSource, pendingTrackRefresh,
+                                                   pendingTrackDownload, pendingTrackKey, "")
+                            }
+                        }
+
+                        ColumnLayout {
+                            anchors.fill: parent
+                            spacing: 8
+                            Label {
+                                text: qsTr("Название")
+                                color: window.themeMutedText
+                            }
+                            TextField {
+                                id: newPlaylistNameField
+                                Layout.fillWidth: true
+                                placeholderText: qsTr("Мой плейлист")
+                                onAccepted: createPlaylistDialog.accept()
+                            }
+                        }
+                    }
+
+                    Dialog {
+                        id: renamePlaylistDialog
+                        title: qsTr("Переименовать плейлист")
+                        modal: true
+                        standardButtons: Dialog.Ok | Dialog.Cancel
+                        anchors.centerIn: Overlay.overlay
+                        width: Math.min(420, window.width - 40)
+                        property string playlistId: ""
+
+                        function openFor(id, name) {
+                            playlistId = id
+                            renamePlaylistNameField.text = name || ""
+                            open()
+                            renamePlaylistNameField.forceActiveFocus()
+                            renamePlaylistNameField.selectAll()
+                        }
+
+                        onAccepted: playlists.renamePlaylist(playlistId, renamePlaylistNameField.text)
+
+                        ColumnLayout {
+                            anchors.fill: parent
+                            spacing: 8
+                            Label { text: qsTr("Название"); color: window.themeMutedText }
+                            TextField {
+                                id: renamePlaylistNameField
+                                Layout.fillWidth: true
+                                onAccepted: renamePlaylistDialog.accept()
+                            }
+                        }
+                    }
+
+                    Dialog {
+                        id: deletePlaylistDialog
+                        title: qsTr("Удалить плейлист")
+                        modal: true
+                        standardButtons: Dialog.Yes | Dialog.No
+                        anchors.centerIn: Overlay.overlay
+                        width: Math.min(420, window.width - 40)
+                        property string playlistId: ""
+                        property string playlistName: ""
+
+                        function openFor(id, name) {
+                            playlistId = id
+                            playlistName = name || ""
+                            open()
+                        }
+
+                        onAccepted: {
+                            playlists.removePlaylist(playlistId)
+                            if (playlistsPage.selectedPlaylistId === playlistId) {
+                                playlistsPage.selectedPlaylistId = ""
+                            }
+                        }
 
                         Label {
-                            Layout.fillWidth: true
-                            Layout.alignment: Qt.AlignHCenter
-                            horizontalAlignment: Text.AlignHCenter
+                            width: parent.width
                             wrapMode: Text.Wrap
-                            text: qsTr("Раздел в разработке")
-                            color: window.themeMutedText
-                            font.pixelSize: 14
+                            text: qsTr("Удалить плейлист «%1»? Это действие нельзя отменить.").arg(deletePlaylistDialog.playlistName)
+                        }
+                    }
+
+                    Menu {
+                        id: playlistMenu
+                        property string playlistId: ""
+                        property string playlistName: ""
+
+                        function openFor(id, name) {
+                            playlistId = id
+                            playlistName = name || ""
+                            popup()
                         }
 
-                        Item { Layout.fillWidth: true; Layout.fillHeight: true }
+                        MenuItem {
+                            text: qsTr("Переименовать")
+                            onTriggered: renamePlaylistDialog.openFor(playlistMenu.playlistId, playlistMenu.playlistName)
+                        }
+                        MenuItem {
+                            text: qsTr("Удалить")
+                            onTriggered: deletePlaylistDialog.openFor(playlistMenu.playlistId, playlistMenu.playlistName)
+                        }
+                    }
+
+                    Menu {
+                        id: addToPlaylistMenu
+                        property string trackTitle: ""
+                        property string trackArtist: ""
+                        property string trackSource: ""
+                        property string trackRefreshSource: ""
+                        property string trackDownloadSource: ""
+                        property string trackDownloadKey: ""
+
+                        function openForTrack(title, artist, source, refreshSource, downloadSource, downloadKey) {
+                            trackTitle = title || ""
+                            trackArtist = artist || ""
+                            trackSource = source || ""
+                            trackRefreshSource = refreshSource || ""
+                            trackDownloadSource = downloadSource || ""
+                            trackDownloadKey = downloadKey || ""
+                            rebuild()
+                            popup()
+                        }
+
+                        function rebuild() {
+                            while (count > 0) { removeItem(itemAt(0)) }
+                            var names = playlists.playlistNames()
+                            for (var i = 0; i < names.length; i++) {
+                                var entry = names[i]
+                                var mi = addToPlaylistItemComponent.createObject(addToPlaylistMenu, {
+                                    "playlistId": entry.playlistId,
+                                    "text": entry.name
+                                })
+                                addItem(mi)
+                            }
+                            if (names.length > 0)
+                                addSeparator()
+                            var createItem = createPlaylistMenuItemComponent.createObject(addToPlaylistMenu, {})
+                            addItem(createItem)
+                        }
+                    }
+
+                    Component {
+                        id: addToPlaylistItemComponent
+                        MenuItem {
+                            property string playlistId: ""
+                            onTriggered: {
+                                playlists.addTrack(playlistId,
+                                                   addToPlaylistMenu.trackTitle,
+                                                   addToPlaylistMenu.trackArtist,
+                                                   addToPlaylistMenu.trackSource,
+                                                   addToPlaylistMenu.trackRefreshSource,
+                                                   addToPlaylistMenu.trackDownloadSource,
+                                                   addToPlaylistMenu.trackDownloadKey,
+                                                   "")
+                            }
+                        }
+                    }
+
+                    Component {
+                        id: createPlaylistMenuItemComponent
+                        MenuItem {
+                            text: qsTr("Создать новый плейлист…")
+                            onTriggered: createPlaylistDialog.openForTrack(
+                                             addToPlaylistMenu.trackTitle,
+                                             addToPlaylistMenu.trackArtist,
+                                             addToPlaylistMenu.trackSource,
+                                             addToPlaylistMenu.trackRefreshSource,
+                                             addToPlaylistMenu.trackDownloadSource,
+                                             addToPlaylistMenu.trackDownloadKey)
+                        }
                     }
                 }
             }
-
             // --- Плеер (растёт вверх при открытии очереди) ---
             Rectangle {
                 id: playerContainer
