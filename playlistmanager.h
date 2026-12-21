@@ -51,6 +51,12 @@ public:
     void refresh();
     void notifyPlaylistChanged(int index);
 
+    // PlaylistManager mutates the backing vector between begin/end.
+    void beginInsert(int row) { beginInsertRows(QModelIndex(), row, row); }
+    void endInsert() { endInsertRows(); emit countChanged(); }
+    void beginRemove(int row) { beginRemoveRows(QModelIndex(), row, row); }
+    void endRemove() { endRemoveRows(); emit countChanged(); }
+
 signals:
     void countChanged();
 

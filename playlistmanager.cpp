@@ -296,10 +296,9 @@ QString PlaylistManager::createPlaylist(const QString &name)
     p.updatedAt = now;
 
     const int row = m_playlists.size();
-    m_model.beginInsertRows(QModelIndex(), row, row);
+    m_model.beginInsert(row);
     m_playlists.append(p);
-    m_model.endInsertRows();
-    emit m_model.countChanged();
+    m_model.endInsert();
     emit playlistsChanged();
     scheduleSave();
     return p.id;
@@ -327,10 +326,9 @@ void PlaylistManager::removePlaylist(const QString &id)
     const int idx = indexOfPlaylist(id);
     if (idx < 0)
         return;
-    m_model.beginRemoveRows(QModelIndex(), idx, idx);
+    m_model.beginRemove(idx);
     m_playlists.removeAt(idx);
-    m_model.endRemoveRows();
-    emit m_model.countChanged();
+    m_model.endRemove();
     emit playlistsChanged();
 
     if (m_currentPlaylistId == id) {
