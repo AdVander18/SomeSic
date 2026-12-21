@@ -968,14 +968,69 @@ function setSearchOpen(open) {
                 wrapMode: Text.Wrap
             }
 
+            // Переключатель разделов (под верхней панелью)
+            RowLayout {
+                id: sectionTabs
+                Layout.fillWidth: true
+                spacing: 4
+
+                Repeater {
+                    model: [
+                        { label: qsTr("Библиотека"), page: 0 },
+                        { label: "SoundCloud", page: 1 },
+                        { label: qsTr("Плейлисты"), page: 2 }
+                    ]
+
+                    delegate: Item {
+                        id: sectionTab
+                        required property var modelData
+                        required property int index
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 36
+                        implicitHeight: 36
+
+                        readonly property bool selected: librarySectionsSwipe.currentIndex === modelData.page
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 8
+                            color: sectionTab.selected
+                                   ? Qt.rgba(window.themeAccent.r, window.themeAccent.g, window.themeAccent.b, 0.16)
+                                   : (sectionMouse.containsMouse ? window.themeCard : "transparent")
+                            border.color: sectionTab.selected ? window.themeAccent : "transparent"
+                            border.width: 1
+
+                            Behavior on color { ColorAnimation { duration: 120 } }
+
+                            Label {
+                                anchors.centerIn: parent
+                                width: parent.width - 12
+                                horizontalAlignment: Text.AlignHCenter
+                                elide: Text.ElideRight
+                                text: sectionTab.modelData.label
+                                font.pixelSize: 13
+                                font.bold: sectionTab.selected
+                                color: sectionTab.selected ? window.themeAccent : window.themeMutedText
+                            }
+                        }
+
+                        MouseArea {
+                            id: sectionMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: librarySectionsSwipe.currentIndex = sectionTab.modelData.page
+                        }
+                    }
+                }
+            }
+
             SwipeView {
                 id: librarySectionsSwipe
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
-                // Свайп листает только разделы библиотеки; плеер/шапка вне SwipeView.
                 interactive: true
-                // Стартуем на главном разделе (локальная библиотека).
                 currentIndex: 0
 
                 Item {
@@ -984,13 +1039,6 @@ function setSearchOpen(open) {
                     ColumnLayout {
                         anchors.fill: parent
                         spacing: 8
-
-                        Button {
-                            Layout.fillWidth: true
-                            text: library.scanning ? qsTr("Сканирование…") : qsTr("Выбрать папку")
-                            enabled: !library.scanning
-                            onClicked: library.chooseFolder()
-                        }
 
                         Item {
                             Layout.fillWidth: true
@@ -1376,7 +1424,40 @@ function setSearchOpen(open) {
                         }
                     }
                 }
+            
+                Item {
+                    // Третий раздел: Плейлисты (пока пустой).
+                    id: libraryPlaylistsPlaceholder
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 12
+                        spacing: 12
+
+                        Label {
+                            Layout.fillWidth: true
+                            text: qsTr("Плейлисты")
+                            font.pixelSize: 16
+                            font.bold: true
+                            color: window.themeText
+                        }
+
+                        Item { Layout.fillWidth: true; Layout.fillHeight: true }
+
+                        Label {
+                            Layout.fillWidth: true
+                            Layout.alignment: Qt.AlignHCenter
+                            horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.Wrap
+                            text: qsTr("Раздел в разработке")
+                            color: window.themeMutedText
+                            font.pixelSize: 14
+                        }
+
+                        Item { Layout.fillWidth: true; Layout.fillHeight: true }
+                    }
+                }
             }
+
             // --- Плеер (растёт вверх при открытии очереди) ---
             Rectangle {
                 id: playerContainer
@@ -2612,20 +2693,20 @@ function setSearchOpen(open) {
 
                         Rectangle {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: librarySettingsLayout.implicitHeight + 24
+                            Layout.preferredHeight: libraryFolderLayout.implicitHeight + 24
                             radius: 8
                             color: window.themeCard
                             border.color: window.themeBorder
                             border.width: 1
 
                             ColumnLayout {
-                                id: librarySettingsLayout
+                                id: libraryFolderLayout
                                 anchors.fill: parent
                                 anchors.margins: 12
                                 spacing: 8
 
                                 Label {
-                                    text: qsTr("Воспроизведение")
+                                    text: qsTr("Папка с музыкой")
                                     font.bold: true
                                 }
 
@@ -2635,6 +2716,13 @@ function setSearchOpen(open) {
                                     color: window.themeMutedText
                                     font.pixelSize: 12
                                     wrapMode: Text.Wrap
+                                }
+
+                                Button {
+                                    Layout.fillWidth: true
+                                    text: library.scanning ? qsTr("Сканирование…") : qsTr("Выбрать папку")
+                                    enabled: !library.scanning
+                                    onClicked: library.chooseFolder()
                                 }
 
                                 Button {
